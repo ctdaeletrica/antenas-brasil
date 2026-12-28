@@ -31,11 +31,13 @@ import org.osmdroid.views.overlay.Overlay;
 final class Sharp extends Overlay {
     /** Nível mais fino da Esri no Brasil: 19 nas maiores cidades, 17 na maior parte da zona rural. */
     static final int MAX = 19;
+    private static final int FLOOR = 12;
     private static final int KEEP = 1500;
 
     private final String base;
     private final File dir;
     private final Runnable redraw;
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final LruCache<Long, Bitmap> memory = new LruCache<Long, Bitmap>(
         (int) Math.min(64 << 20, Runtime.getRuntime().maxMemory() / 6)) {
@@ -50,10 +52,10 @@ final class Sharp extends Overlay {
     private int center;
     private double zoom;
 
-    Sharp(Context c, String base, Runnable redraw) {
+    Sharp(Context c, String base, String cache, Runnable redraw) {
         this.base = base;
         this.redraw = redraw;
-        dir = new File(c.getCacheDir(), "satelite");
+        dir = new File(c.getCacheDir(), cache);
         dir.mkdirs();
         pool.allowCoreThreadTimeOut(true);
     }
@@ -77,27 +79,20 @@ final class Sharp extends Overlay {
         int mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
         Set<Long> now = new HashSet<>();
         int found = 0;
-        if (z > low) for (int x = x0; x <= x1; x++) for (int y = Math.max(0, y0); y <= Math.min(n - 1, y1); y++) {
-            int used = tile(c, pj, x, y, z, low, now);
+        if (z > low || z >= 17) for (int x = x0; x <= x1; x++) for (int y = Math.max(0, y0); y <= Math.min(n - 1, y1); y++) {
+            int used = tile(c, pj, x, y, z, now);
             if (x == mx && y == my) found = used;
-        }
-        // O fundo do osmdroid não diz quando está só ampliando; procura o nível mais fino que existe no centro.
-        for (int k = Math.min(z, low); found == 0 && k >= 13; k--) {
-            int px = mx >> (z - k), py = my >> (z - k);
-            long key = key(px, py, k);
-            if (missing.contains(key)) continue;
-            if (memory.get(key) == null) {
-                now.add(key);
-                ask(key, px, py, k);
-            }
-            found = k;
         }
         center = found;
         wanted = now;
     }
 
-    /** Desenha o bloco, ou o pedaço do nível anterior se ele não existe ou ainda não chegou. Devolve o nível usado. */
-    private int tile(Canvas c, Projection pj, int x, int y, int z, int low, Set<Long> now) {
+    /**
+     * Desenha o bloco, ou o pedaço do nível anterior se ele não existe ou ainda não chegou. Devolve o nível mais fino
+     * que existe ou que ainda pode existir. Desce até FLOOR porque o osmdroid só amplia o que já tem guardado: ao pular
+     * direto para um ponto do interior, onde não há foto de perto, ele deixaria o fundo vazio.
+     */
+    private int tile(Canvas c, Projection pj, int x, int y, int z, Set<Long> now) {
         Rect dst = new Rect();
         Point p = pj.toPixels(new GeoPoint(lat(y, z), lon(x, z)), null);
         dst.left = p.x;
@@ -105,7 +100,7 @@ final class Sharp extends Overlay {
         pj.toPixels(new GeoPoint(lat(y + 1, z), lon(x + 1, z)), p);
         dst.right = p.x;
         dst.bottom = p.y;
-        for (int k = z; k > low; k--) {
+        for (int k = z; k >= FLOOR; k--) {
             int d = z - k, px = x >> d, py = y >> d;
             long key = key(px, py, k);
             Bitmap b = memory.get(key);
@@ -118,15 +113,15 @@ final class Sharp extends Overlay {
             now.add(key);
             ask(key, px, py, k);
             // Enquanto carrega, aproveita o anterior só se já estiver na memória.
-            for (int j = k - 1; j > low; j--) {
+            for (int j = k - 1; j >= FLOOR; j--) {
                 d = z - j;
                 b = memory.get(key(x >> d, y >> d, j));
                 if (b == null) continue;
                 int s = 256 >> d, l = (x - (x >> d << d)) * s, t = (y - (y >> d << d)) * s;
                 c.drawBitmap(b, new Rect(l, t, l + s, t + s), dst, paint);
-                return j;
+                return k;
             }
-            return 0;
+            return k;
         }
         return 0;
     }
@@ -140,7 +135,12 @@ final class Sharp extends Overlay {
                 if (!wanted.isEmpty() && !wanted.contains(key)) return;
                 Bitmap b = load(x, y, z);
                 if (b == null) missing.add(key); else memory.put(key, b);
-            } catch (Exception e) { failed = System.currentTimeMillis(); }
+            } catch (Exception e) {
+                failed = System.currentTimeMillis();
+                // Sem isto a foto ficaria pela metade até alguém mexer no mapa.
+                ui.removeCallbacks(redraw);
+                ui.postDelayed(redraw, 5200);
+            }
             finally {
                 asked.remove(key);
                 redraw.run();
@@ -170,6 +170,7 @@ final class Sharp extends Overlay {
 
     void close() {
         pool.shutdownNow();
+        ui.removeCallbacks(redraw);
         // Perto de 25 MB em disco; sai o que não é visto há mais tempo.
         new Thread(() -> {
             File[] all = dir.listFiles();

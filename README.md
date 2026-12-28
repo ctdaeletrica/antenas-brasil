@@ -10,7 +10,8 @@ operadora, tecnologias, frequências, endereço e alcance estimado.
 - Busca por endereço ou CEP, com pino para acertar o ponto no mapa, com o sinal provável de cada operadora
 - Busca por cidade e lista das 30 antenas mais próximas, com distância e azimute
 - "Minha antena": operadora, tecnologia, frequência e sinal medidos pelo celular, com a antena mais provável
-- Fundo de ruas ou de satélite
+- Ponto por latitude e longitude, digitadas ou coladas do Google Maps
+- Fundo de ruas ou de satélite, com duas coleções de fotos
 - Alcance estimado por tecnologia, com a sombra dos morros desenhada no mapa
 - Funciona sem internet (menos o fundo do mapa, a busca de endereço e o relevo ainda não baixado) e tem modo escuro
 

@@ -79,7 +79,10 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     private volatile Db db;
     private Location me;
     private boolean centerOnFix, listOnFix, connOnFix, updating, live, resumed, adjusting, night, satellite;
+    /** 0 ruas, 1 satélite, 2 satélite com a outra coleção de fotos. */
+    private int ground;
     private Sharp sharp;
+    private final Sharp[] sharps = new Sharp[3];
     private final List<org.osmdroid.views.overlay.Overlay> labels = new ArrayList<>();
     private final List<org.osmdroid.tileprovider.MapTileProviderBase> labelTiles = new ArrayList<>();
     /** Endereço de onde partiu o ajuste do pino; nulo quando o ponto foi escolhido direto no mapa. */
@@ -121,6 +124,8 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         findViewById(R.id.mark).setOnClickListener(v -> adjust(null, null));
         findViewById(R.id.adjust_cancel).setOnClickListener(v -> endAdjust());
         findViewById(R.id.adjust_ok).setOnClickListener(v -> confirmPin());
+        findViewById(R.id.adjust_coord).setOnClickListener(v -> askCoord());
+        findViewById(R.id.adjust_google).setOnClickListener(v -> google());
         findViewById(R.id.credit).setOnClickListener(v -> open(satellite
             ? "https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9" : "https://www.openstreetmap.org/copyright"));
         openDb(null);
@@ -133,10 +138,11 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     private void say(String t) { if (!gone()) Snackbar.make(findViewById(R.id.overlay), t, Snackbar.LENGTH_LONG).show(); }
 
     /** Troca o fundo entre mapa de ruas e satélite; a escolha fica salva. */
-    private void background(boolean sat) {
-        satellite = sat;
+    private void background(int kind) {
+        ground = kind;
+        boolean sat = satellite = kind > 0;
         TilesOverlay tiles = map.getOverlayManager().getTilesOverlay();
-        map.setTileSource(sat ? Esri.IMAGERY : TileSourceFactory.MAPNIK);
+        map.setTileSource(kind == 1 ? Esri.IMAGERY : sat ? Esri.IMAGERY2 : TileSourceFactory.MAPNIK);
         int empty = sat ? 0xFF2B3A33 : getColor(R.color.map_bg);
         tiles.setLoadingBackgroundColor(empty);
         tiles.setLoadingLineColor(empty);
@@ -144,10 +150,13 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         map.getOverlays().removeAll(labels);
         if (sat) {
             // Os provedores das camadas só nascem quando alguém liga o satélite.
-            if (labels.isEmpty()) labels.add(sharp = new Sharp(getApplicationContext(), Esri.PHOTOS, () -> {
+            if (sharps[kind] == null) sharps[kind] = new Sharp(getApplicationContext(), kind == 1 ? Esri.PHOTOS : Esri.PHOTOS2,
+                kind == 1 ? "satelite" : "satelite2", () -> {
                 map.postInvalidate();
                 ui.post(this::hint);
-            }));
+            });
+            sharp = sharps[kind];
+            if (labels.isEmpty()) labels.add(sharp); else labels.set(0, sharp);
             if (labels.size() == 1) for (Esri src : new Esri[]{Esri.ROADS, Esri.NAMES}) {
                 org.osmdroid.tileprovider.MapTileProviderBasic p = new org.osmdroid.tileprovider.MapTileProviderBasic(getApplicationContext(), src);
                 p.getTileRequestCompleteHandlers().add(map.getTileRequestCompleteHandler());
@@ -186,22 +195,23 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
             signal(lat, lon, "Ponto marcado no mapa");
         });
         map.getOverlays().add(overlay);
-        background(getSharedPreferences("tela", 0).getBoolean("satelite", false));
+        android.content.SharedPreferences sp = getSharedPreferences("tela", 0);
+        background(Math.max(0, Math.min(2, sp.getInt("fundo", sp.getBoolean("satelite", false) ? 1 : 0))));
         findViewById(R.id.layer).setOnClickListener(v -> {
             android.widget.PopupMenu m = new android.widget.PopupMenu(this, v);
-            String[] names = {"Mapa de ruas", "Satélite"};
-            for (int i = 0; i < 2; i++)
-                m.getMenu().add(0, i, i, names[i]).setCheckable(true).setChecked(satellite == (i == 1));
+            String[] names = {"Mapa de ruas", "Satélite", "Satélite, outra foto"};
+            for (int i = 0; i < names.length; i++)
+                m.getMenu().add(0, i, i, names[i]).setCheckable(true).setChecked(ground == i);
             m.setOnMenuItemClickListener(it -> {
-                background(it.getItemId() == 1);
-                getSharedPreferences("tela", 0).edit().putBoolean("satelite", satellite).apply();
+                background(it.getItemId());
+                getSharedPreferences("tela", 0).edit().putInt("fundo", ground).apply();
                 return true;
             });
             m.show();
         });
         map.addMapListener(new MapListener() {
-            @Override public boolean onScroll(ScrollEvent e) { schedule(); return false; }
-            @Override public boolean onZoom(ZoomEvent e) { schedule(); return false; }
+            @Override public boolean onScroll(ScrollEvent e) { schedule(); where(); return false; }
+            @Override public boolean onZoom(ZoomEvent e) { schedule(); where(); return false; }
         });
         map.addOnFirstLayoutListener((v, l, t, r, b) -> schedule());
     }
@@ -377,6 +387,16 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     private void suggest(String q, List<Site> cities) {
         List<String> names = new ArrayList<>();
         List<Runnable> run = new ArrayList<>();
+        Coord c = Coord.parse(q);
+        if (c != null) {
+            rows(java.util.Collections.singletonList("Ir para a coordenada " + Coord.text(c.lat, c.lon)),
+                java.util.Collections.singletonList(() -> pick(c)));
+            return;
+        }
+        if (Coord.like(q)) {
+            rows(java.util.Collections.singletonList("Digite a latitude e a longitude de um ponto no Brasil. " + EXAMPLE), run);
+            return;
+        }
         names.add("Ver o sinal em “" + q.trim() + "”");
         run.add(() -> address(q));
         for (Site x : cities) {
@@ -386,7 +406,57 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         rows(names, run);
     }
 
+    private static final String EXAMPLE = "Exemplo: -7.0770, -41.4670";
+
+    private void pick(Coord c) { pick(new Places("Coordenada " + Coord.text(c.lat, c.lon), c.lat, c.lon, false)); }
+
+    /** Mostra no cartão a coordenada exata embaixo do pino. */
+    private void where() {
+        if (adjusting) ((TextView) findViewById(R.id.adjust_at)).setText(
+            Coord.text(map.getMapCenter().getLatitude(), map.getMapCenter().getLongitude()));
+    }
+
+    private void askCoord() {
+        EditText t = new EditText(this);
+        t.setId(R.id.coord);
+        t.setHint("-7.0770, -41.4670");
+        t.setSingleLine(true);
+        t.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        android.widget.FrameLayout box = new android.widget.FrameLayout(this);
+        box.setPadding(px(22), px(4), px(22), 0);
+        box.addView(t);
+        androidx.appcompat.app.AlertDialog d = new MaterialAlertDialogBuilder(this).setTitle("Latitude e longitude")
+            .setMessage("Digite ou cole as duas, separadas por vírgula. No Google Maps, segure o dedo no ponto e copie os números que aparecem.")
+            .setView(box).setPositiveButton("Ir para o ponto", null).setNeutralButton("Colar", null)
+            .setNegativeButton("Cancelar", null).create();
+        d.show();
+        // Ligados depois do show para o diálogo não fechar quando o texto está errado.
+        d.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+            Coord c = Coord.parse(t.getText().toString());
+            if (c == null) { t.setError("Não entendi, ou fica fora do Brasil. " + EXAMPLE); return; }
+            d.dismiss();
+            pick(c);
+        });
+        d.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            ClipData clip = getSystemService(ClipboardManager.class).getPrimaryClip();
+            CharSequence s = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).coerceToText(this);
+            if (s == null || s.length() == 0) { t.setError("Nada copiado ainda"); return; }
+            t.setError(null);
+            t.setText(s.toString().trim());
+            t.setSelection(t.length());
+        });
+    }
+
+    /** Abre o satélite do Google no mesmo ponto; o usuário copia a coordenada de lá e cola aqui. */
+    private void google() {
+        open(String.format(Locale.US, "https://www.google.com/maps/@?api=1&map_action=map&center=%.6f%%2C%.6f&zoom=19&basemap=satellite",
+            map.getMapCenter().getLatitude(), map.getMapCenter().getLongitude()));
+    }
+
     private void address(String q) {
+        Coord c = Coord.parse(q);
+        if (c != null) { pick(c); return; }
+        if (Coord.like(q)) return;
         rows(java.util.Collections.singletonList("Procurando o endereço…"), new ArrayList<>());
         Context app = getApplicationContext();
         new Thread(() -> {
@@ -432,6 +502,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
             : from.rough ? "Só achei a região, não a rua: " + from.name : from.name);
         if (at != null) map.getController().setZoom(from != null && from.rough ? 14.0 : satellite ? 17.0 : 17.5);
         map.getController().setCenter(start);
+        where();
         map.invalidate();
     }
 
@@ -638,7 +709,8 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
 
     private void hint() {
         if (gone() || count.isEmpty()) return;
-        String t = count + (satellite && sharp.stretch() > 3.2 ? "\nFoto no limite de detalhe, afaste um pouco" : "");
+        String t = count + (satellite && sharp.stretch() > 3.2 ? (ground == 1 ? "\nFoto no limite. Tente “outra foto” nas camadas"
+            : "\nFoto no limite de detalhe, afaste um pouco") : "");
         if (!t.contentEquals(status.getText())) status.setText(t);
     }
 
@@ -1165,7 +1237,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         io.shutdown();
         relief.shutdownNow();
         for (org.osmdroid.tileprovider.MapTileProviderBase p : labelTiles) p.detach();
-        if (sharp != null) sharp.close();
+        for (Sharp s : sharps) if (s != null) s.close();
         super.onDestroy();
     }
 }

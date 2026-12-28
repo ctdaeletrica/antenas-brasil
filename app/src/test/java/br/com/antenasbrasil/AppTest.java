@@ -191,6 +191,32 @@ public class AppTest {
         h.shutdown();
     }
 
+    static void coord(double la, double lo, String... texts) {
+        for (String t : texts) {
+            Coord c = Coord.parse(t);
+            assertNotNull(t, c);
+            assertEquals(t, la, c.lat, 2e-4);
+            assertEquals(t, lo, c.lon, 2e-4);
+        }
+    }
+
+    @Test public void coordenada() {
+        coord(-7.0770, -41.4670, "-7.0770, -41.4670", "-7.0770 -41.4670", "-7.0770,-41.4670", "-7,0770, -41,4670", "-7,0770,-41,4670",
+            "-7,0770 -41,4670", "(-7.0770; -41.4670)", "7.0770, 41.4670", "\u22127.0770, \u221241.4670", "- 7.0770, - 41.4670",
+            "7.0770 S, 41.4670 W", "7.0770S 41.4670O", "S 7.0770 W 41.4670", "Lat: -7.0770 Long: -41.4670", "-41.4670, -7.0770",
+            "7\u00b004'37.2\"S 41\u00b028'01.2\"W", "7\u00ba 04\u2032 37,2\u2033 S, 41\u00ba 28\u2032 01,2\u2033 O", "-7\u00b04.62', -41\u00b028.02'",
+            "https://www.google.com/maps/@-7.0770,-41.4670,17z", "https://www.google.com/maps/place/X/@-7.1,-41.5,17z/data=!3d-7.0770!4d-41.4670",
+            "https://maps.google.com/?q=-7.0770,-41.4670", "geo:-7.0770,-41.4670?z=17");
+        coord(2.8200, -60.6700, "2.8200, -60.6700", "2.8200 N 60.6700 W");
+        coord(-10, -45, "-10, -45");
+        for (String t : new String[]{"", "-7", "-7.0770", "-7.0770, ", "-10, -7", "79002-333", "79.002-333", "79002333", "64600-000",
+            "Rua 14 de Julho, 1500", "1500", "Rua 7.5, 41", "40.7, -74.0", "7.07 S, 41.46 S", "7\u00b074'00\"S 41\u00b028'00\"W", "Picos"})
+            assertNull(t, Coord.parse(t));
+        for (String t : new String[]{"-7", "-7.0770, ", "-10, -7", "7.07"}) assertTrue(t, Coord.like(t));
+        for (String t : new String[]{"79002-333", "79.002-333", "64600", "1500", "Rua 14 de Julho, 1500", "Picos", "Sol", "Leo"})
+            assertFalse(t, Coord.like(t));
+    }
+
     @Test public void azimute() {
         Site s = new Site();
         s.lat = -20; s.lon = -53;
@@ -331,7 +357,7 @@ public class AppTest {
         Shadows.shadowOf(m).getOnMenuItemClickListener().onMenuItemClick(m.getMenu().getItem(item));
     }
 
-    void percorrer(String p) throws Exception {
+    static void percorrer(String p) throws Exception {
         // Evita rede no teste: finge que a verificação semanal já ocorreu.
         RuntimeEnvironment.getApplication().getSharedPreferences("base", 0).edit()
             .putLong("check", System.currentTimeMillis()).commit();
@@ -415,20 +441,58 @@ public class AppTest {
         mp.getController().setCenter(new org.osmdroid.util.GeoPoint(-20.4640, -54.6165));
         for (int i = 0; i < 4; i++) { shot(root, p + "6c-satelite"); settle(); }
         shot(root, p + "6c-satelite");
+        // Coordenada digitada na busca e no cartão do pino.
+        TextView sb = a.findViewById(R.id.search);
+        sb.setText("-7.0770, -4");
+        settle();
+        shot(root, p + "6f-incompleta");
+        sb.setText("-7.0770, -41.4670");
+        settle();
+        shot(root, p + "6g-coordenada");
+        sb.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        settle();
+        assertEquals(-7.0770, mp.getMapCenter().getLatitude(), 1e-4);
+        assertEquals(-41.4670, mp.getMapCenter().getLongitude(), 1e-4);
+        fundo(a, 2);
+        assertEquals("esri-satelite2", mp.getTileProvider().getTileSource().name());
+        assertEquals(layers + 3, mp.getOverlays().size());
+        for (int i = 0; i < 4; i++) { shot(root, p + "6h-piaui"); settle(); }
+        a.findViewById(R.id.adjust_google).performClick();
+        String url = Shadows.shadowOf(a).getNextStartedActivity().getDataString();
+        assertTrue(url, url.matches(".*center=-7\\.07[67]\\d+%2C-41\\.46[67]\\d+&zoom=19&basemap=satellite"));
+        a.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
+            android.content.ClipData.newPlainText("", "-7.03670, -41.37670"));
+        a.findViewById(R.id.adjust_coord).performClick();
+        settle();
+        androidx.appcompat.app.AlertDialog dl = (androidx.appcompat.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        dl.getButton(-1).performClick();
+        settle();
+        assertTrue(dl.isShowing());
+        dl.getButton(-3).performClick();
+        settle();
+        assertNull(((TextView) dl.findViewById(R.id.coord)).getError());
+        shot(dl.getWindow().getDecorView(), p + "6i-dialogo");
+        dl.getButton(-1).performClick();
+        settle();
+        assertFalse(dl.isShowing());
+        assertEquals(-7.0367, mp.getMapCenter().getLatitude(), 1e-4);
+        assertTrue(((TextView) a.findViewById(R.id.adjust_at)).getText().toString().startsWith("-7.036"));
         // Zona rural só tem foto até o nível 17: bem de perto o app avisa.
-        mp.getController().setCenter(new org.osmdroid.util.GeoPoint(-20.1386, -54.3996));
+        mp.getController().setCenter(new org.osmdroid.util.GeoPoint(-7.0405, -41.3740));
         mp.getController().setZoom(18.8);
         for (int i = 0; i < 5; i++) { shot(root, p + "6d-limite"); settle(); }
         java.lang.reflect.Field sf = MainActivity.class.getDeclaredField("sharp");
         sf.setAccessible(true);
-        System.out.println("limite " + ((Sharp) sf.get(a)).stretch() + " " + ((TextView) a.findViewById(R.id.status)).getText());
+        assertEquals(Math.pow(2, 1.8) * org.osmdroid.util.TileSystem.getTileSize() / 256, ((Sharp) sf.get(a)).stretch(), .1);
+        assertTrue(((TextView) a.findViewById(R.id.status)).getText().toString().contains("limite"));
         mp.getController().setZoom(16.0);
-        for (int i = 0; i < 2; i++) { shot(root, p + "6e-longe"); settle(); }
+        for (int i = 0; i < 6; i++) { shot(root, p + "6e-longe"); settle(); }
         assertFalse(((TextView) a.findViewById(R.id.status)).getText().toString().contains("limite"));
         fundo(a, 0);
         assertEquals(layers, mp.getOverlays().size());
         assertEquals("Mapnik", mp.getTileProvider().getTileSource().name());
-        mp.getController().setCenter(new org.osmdroid.util.GeoPoint(-20.20, -54.60));
+        m.invoke(a, java.util.Collections.singletonList(new Places("Zona rural de Jaraguari, MS", -20.20, -54.60, true)));
+        settle();
         a.findViewById(R.id.adjust_ok).performClick();
         settle();
         assertTrue(((TextView) a.findViewById(R.id.subtitle)).getText().toString().startsWith("Local aproximado"));
@@ -483,7 +547,4 @@ public class AppTest {
     }
 
     @Test public void telas() throws Exception { percorrer("claro-"); }
-
-    @Test @Config(sdk = 34, qualifiers = "w400dp-h800dp-night-xhdpi")
-    public void telasEscuras() throws Exception { percorrer("escuro-"); }
 }
