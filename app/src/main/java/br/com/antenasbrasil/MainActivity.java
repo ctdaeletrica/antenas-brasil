@@ -75,7 +75,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     private OnBackPressedCallback back;
     private volatile Db db;
     private Location me;
-    private boolean centerOnFix, listOnFix, updating;
+    private boolean centerOnFix, listOnFix, connOnFix, updating, live, resumed;
     private volatile int request;
     private int pick;
     private String gen;
@@ -108,6 +108,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         status = findViewById(R.id.status);
         findViewById(R.id.locate).setOnClickListener(v -> locate(false));
         findViewById(R.id.near).setOnClickListener(v -> locate(true));
+        findViewById(R.id.mine).setOnClickListener(v -> connection());
         findViewById(R.id.credit).setOnClickListener(v -> open("https://www.openstreetmap.org/copyright"));
         openDb(null);
         Updater.schedule(getApplicationContext());
@@ -174,6 +175,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     }
 
     private void sheetClosed() {
+        stopLive();
         pick++;
         overlay.select(null, null);
         map.setMapCenterOffset(0, 0);
@@ -183,6 +185,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     }
 
     private void openSheet(String title, String subtitle, int op) {
+        stopLive();
         TextView t = findViewById(R.id.title), s = findViewById(R.id.subtitle), b = findViewById(R.id.badge);
         t.setText(title);
         s.setText(subtitle);
@@ -682,14 +685,18 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     /** Desenha o alcance e enquadra o círculo no espaço livre acima do painel. */
     private void show(Site s, Coverage c) {
         overlay.select(s, c);
-        int free = map.getHeight() - sheet.getPeekHeight(), top = findViewById(R.id.filters).getBottom();
         double zoom = 16;
         if (c != null) {
-            double room = Math.min(map.getWidth(), free - top) * .92;
-            zoom = Math.log(Math.cos(Math.toRadians(s.lat)) * 40075016.7 * room
-                / (2 * c.limit * TileSystem.getTileSize())) / Math.log(2);
+            zoom = fit(s.lat, c.limit);
         }
         frame(new GeoPoint(s.lat, s.lon), Math.max(5, Math.min(17, zoom)));
+    }
+
+    /** Zoom em que um círculo desse raio cabe acima do painel. */
+    private double fit(double lat, double meters) {
+        int free = map.getHeight() - sheet.getPeekHeight(), top = findViewById(R.id.filters).getBottom();
+        double room = Math.min(map.getWidth(), free - top) * .92;
+        return Math.log(Math.cos(Math.toRadians(lat)) * 40075016.7 * room / (2 * meters * TileSystem.getTileSize())) / Math.log(2);
     }
 
     /** Centraliza o ponto na parte do mapa que o painel não cobre. */
@@ -724,7 +731,141 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         });
     }
 
+    private void connection() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            connOnFix = true;
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION}, 2);
+            return;
+        }
+        locate(false);
+        connOnFix = true;
+        if (me != null) onLocationChanged(me);
+    }
+
+    private final Runnable tick = () -> readCells(false);
+
+    private void stopLive() {
+        live = false;
+        ui.removeCallbacks(tick);
+        overlay.setLinks(java.util.Collections.emptyList());
+    }
+
+    /** Lê a rede e repete a cada 5 s enquanto o painel estiver aberto. */
+    private void readCells(boolean first) {
+        if (gone() || me == null || db == null || !first && !(live && resumed)) return;
+        if (first) {
+            overlay.setPin(null);
+            openSheet("Minha antena", "Lendo a rede do celular…", -1);
+            live = true;
+        }
+        android.telephony.TelephonyManager tm = (android.telephony.TelephonyManager) getSystemService(TELEPHONY_SERVICE);
+        try {
+            if (tm == null) showCells(new ArrayList<>(), first);
+            else if (android.os.Build.VERSION.SDK_INT >= 29) {
+                boolean[] answered = {false};
+                tm.requestCellInfoUpdate(getMainExecutor(), new android.telephony.TelephonyManager.CellInfoCallback() {
+                    @Override public void onCellInfo(List<android.telephony.CellInfo> l) {
+                        if (answered[0]) return;
+                        answered[0] = true;
+                        showCells(Cell.connected(l), first);
+                    }
+                    @Override public void onError(int code, Throwable t) { cached(answered, tm, first); }
+                });
+                // Há aparelhos que nunca respondem ao pedido; usa a última leitura do sistema.
+                ui.postDelayed(() -> cached(answered, tm, first), 3000);
+            } else showCells(Cell.connected(tm.getAllCellInfo()), first);
+        } catch (SecurityException | UnsupportedOperationException e) { showCells(new ArrayList<>(), first); }
+    }
+
+    private void cached(boolean[] answered, android.telephony.TelephonyManager tm, boolean first) {
+        if (answered[0] || gone()) return;
+        answered[0] = true;
+        List<Cell> l;
+        try { l = Cell.connected(tm.getAllCellInfo()); }
+        catch (SecurityException | UnsupportedOperationException e) { l = new ArrayList<>(); }
+        showCells(l, first);
+    }
+
+    private void showCells(List<Cell> cells, boolean first) {
+        if (!live || gone()) return;
+        final int id = pick;
+        final double lat = me.getLatitude(), lon = me.getLongitude();
+        io.execute(() -> {
+            int area = Coverage.area(db.placesNear(lat, lon));
+            List<Site> near = db.within(lat, lon, area);
+            List<List<Cell.Guess>> guesses = new ArrayList<>();
+            for (Cell c : cells) guesses.add(c.guess(near, area));
+            ui.post(() -> {
+                if (!live || id != pick || gone()) return;
+                renderCells(cells, guesses, first);
+                ui.removeCallbacks(tick);
+                ui.postDelayed(tick, 5000);
+            });
+        });
+    }
+
+    private void renderCells(List<Cell> cells, List<List<Cell.Guess>> guesses, boolean first) {
+        body.removeAllViews();
+        TextView sub = findViewById(R.id.subtitle);
+        if (cells.isEmpty()) {
+            sub.setText("Sem leitura da rede");
+            body.addView(label("O celular não informou nenhuma conexão. Confira se há chip, se o modo avião está desligado "
+                + "e se a localização está ligada.", 15, R.color.text, false));
+            overlay.setLinks(java.util.Collections.emptyList());
+            overlay.select(null, null);
+            map.invalidate();
+            return;
+        }
+        sub.setText(cells.size() > 1 ? "Um bloco para cada chip, atualizado a cada 5 s" : "Atualizado a cada 5 s");
+        List<Site> links = new ArrayList<>();
+        for (int k = 0; k < cells.size(); k++) {
+            Cell c = cells.get(k);
+            List<Cell.Guess> g = guesses.get(k);
+            boolean clear = Cell.clear(g);
+            if (k > 0) divider();
+            TextView net = label(c.operator + "  " + c.gen + (c.with5g ? " + 5G" : "")
+                + (c.hasDbm() ? "  ·  " + Signal.LONG[c.level()] : ""), 17, R.color.text, true);
+            net.setPadding(0, k > 0 ? px(14) : 0, 0, 0);
+            body.addView(net);
+            List<String> facts = new ArrayList<>();
+            if (c.hasDbm()) facts.add(c.dbm + " dBm");
+            if (c.mhz > 0) facts.add(c.mhz + " MHz");
+            if (!c.code.isEmpty()) facts.add(c.code);
+            if (c.timing > 0) facts.add("a uns " + Geo.distance(c.timing));
+            body.addView(label(String.join("  ·  ", facts), 14, R.color.muted, false));
+            TextView head = label(g.isEmpty() ? c.op < 0 ? "Não reconheci a rede, então não dá para apontar a antena."
+                : "Nenhuma antena " + c.gen + " da " + c.operator + " na base perto daqui. Pode ser rede compartilhada com outra operadora."
+                : clear ? "Antena mais provável" : "Deve ser uma destas, a primeira é a mais provável", 15, R.color.text, !g.isEmpty());
+            head.setPadding(0, px(12), 0, 0);
+            body.addView(head);
+            for (int i = 0; i < g.size() && i < (clear ? 1 : 3); i++) {
+                Site s = g.get(i).site;
+                if (i > 0) divider();
+                LinearLayout row = row(s.op, title(s), s.address.isEmpty() ? s.city : s.address, Geo.text(s).replace(" · ", "\n"));
+                row.setOnClickListener(v -> details(s));
+                body.addView(row);
+                if (k == 0) links.add(s);
+            }
+        }
+        divider();
+        TextView note = label("Operadora, tecnologia, frequência e sinal são lidos do celular. A antena é deduzida pela distância"
+            + " e pela frequência, porque a Anatel não publica o código da célula. O celular nem sempre usa a mais próxima.",
+            13, R.color.muted, false);
+        note.setPadding(0, px(10), 0, 0);
+        body.addView(note);
+        overlay.setLinks(links);
+        overlay.select(links.isEmpty() ? null : links.get(0), null);
+        if (first) {
+            double far = 300;
+            for (Site s : links) far = Math.max(far, s.distance);
+            frame(new GeoPoint(me.getLatitude(), me.getLongitude()), Math.min(17, fit(me.getLatitude(), far * 1.15)));
+        }
+        map.invalidate();
+    }
+
     private void locate(boolean list) {
+        connOnFix = false;
         listOnFix = list;
         centerOnFix = true;
         if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
@@ -737,6 +878,14 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
 
     @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) {
         super.onRequestPermissionsResult(code, p, r);
+        if (code == 2) {
+            boolean ask = connOnFix;
+            connOnFix = false;
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED)
+                say("Para ler a antena, o Android exige a localização precisa.");
+            else if (ask) connection();
+            return;
+        }
         if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED)
             startGps(true);
         else say("Sem a permissão de localização, use a busca por cidade.");
@@ -778,6 +927,11 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
             map.getController().setCenter(g);
         }
         map.invalidate();
+        if (connOnFix && db != null) {
+            connOnFix = false;
+            readCells(true);
+            return;
+        }
         if (listOnFix && db != null) {
             listOnFix = false;
             boolean[] sel = on.clone();
@@ -802,12 +956,16 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
         map.onResume();
         if (me != null) startGps(false);
+        if (live) ui.post(tick);
     }
 
     @Override protected void onPause() {
         super.onPause();
+        resumed = false;
+        ui.removeCallbacks(tick);
         map.onPause();
         ((LocationManager) getSystemService(Context.LOCATION_SERVICE)).removeUpdates(this);
     }

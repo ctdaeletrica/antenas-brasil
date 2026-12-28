@@ -119,14 +119,17 @@ final class Db {
     }
 
     /** Sinal provável de cada operadora no ponto. */
-    List<Signal> signalAt(double lat, double lon, int area) {
+    List<Signal> signalAt(double lat, double lon, int area) { return Signal.at(within(lat, lon, area), area); }
+
+    /** Antenas que, naquele tipo de área, podem alcançar o ponto. */
+    List<Site> within(double lat, double lon, int area) {
         double km = Signal.radiusKm(area), dy = km / 110.5, dx = dy / Math.cos(Math.toRadians(lat));
         List<Site> near = new ArrayList<>();
         for (Site x : sites(lat - dy, lat + dy, lon - dx, lon + dx, ALL, null)) {
             Geo.fill(x, lat, lon);
             if (x.distance <= km * 1000) near.add(x);
         }
-        return Signal.at(near, area);
+        return near;
     }
 
     static String fold(String s) {

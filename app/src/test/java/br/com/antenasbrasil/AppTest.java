@@ -65,6 +65,52 @@ public class AppTest {
         d.close();
     }
 
+    static android.telephony.CellInfo lte(String mnc, int ci, int earfcn, int rsrp, int ta) {
+        return org.robolectric.shadows.CellInfoLteBuilder.newBuilder().setRegistered(true)
+            .setCellIdentity(org.robolectric.shadows.CellIdentityLteBuilder.newBuilder().setMcc("724").setMnc(mnc)
+                .setCi(ci).setEarfcn(earfcn).build())
+            .setCellSignalStrength(org.robolectric.shadows.CellSignalStrengthLteBuilder.newBuilder().setRsrp(rsrp)
+                .setTimingAdvance(ta).build()).build();
+    }
+
+    @Test public void celula() throws Exception {
+        assertEquals(700, Cell.lte(9410));
+        assertEquals(1800, Cell.lte(1300));
+        assertEquals(2500, Cell.lte(3100));
+        assertEquals(3500, Cell.nr(636666));
+        assertEquals(700, Cell.nr(155000));
+        assertEquals(850, Cell.wcdma(4400));
+        assertEquals(1800, Cell.gsm(600));
+        assertEquals(0, Cell.lte(Integer.MAX_VALUE));
+        Cell c = Cell.connected(java.util.Collections.singletonList(lte("10", 123456 * 256 + 3, 9410, -88, Integer.MAX_VALUE))).get(0);
+        assertEquals("Vivo", c.operator);
+        assertEquals(700, c.mhz);
+        assertEquals("eNB 123456, setor 3", c.code);
+        assertEquals(-88, c.dbm);
+        assertEquals(-1, c.timing, 0);
+        assertEquals(Signal.STRONG, c.level());
+        assertTrue(Cell.connected(null).isEmpty());
+        Cell x = new Cell();
+        x.identify("99", "Brisanet");
+        assertEquals(4, x.op);
+        x.identify("29", null);
+        assertEquals("Unifique", x.operator);
+        x = new Cell();
+        x.identify("77", null);
+        assertEquals(-1, x.op);
+        // Candidatas têm operadora e faixa certas; o avanço de tempo muda a escolha para a distância certa.
+        Db d = new Db(RuntimeEnvironment.getApplication());
+        List<Site> near = d.within(-20.4697, -54.6201, 0);
+        List<Cell.Guess> g = c.guess(near, 0);
+        assertTrue(g.size() > 3);
+        for (Cell.Guess q : g) assertTrue(q.site.op == 0 && q.site.bands.matches(".*4G: [^;]*\\b700\\b.*"));
+        for (int i = 1; i < g.size(); i++) assertTrue(g.get(i).site.distance >= g.get(i - 1).site.distance);
+        c.timing = 1560;
+        double best = c.guess(near, 0).get(0).site.distance;
+        assertTrue("" + best, best > 1000 && best < 2100);
+        d.close();
+    }
+
     @Test public void azimute() {
         Site s = new Site();
         s.lat = -20; s.lon = -53;
@@ -262,6 +308,27 @@ public class AppTest {
         d.close();
         settle();
         shot(root, p + "9-alcance5g");
+        Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION,
+            android.Manifest.permission.ACCESS_COARSE_LOCATION);
+        android.telephony.TelephonyManager tm = a.getSystemService(android.telephony.TelephonyManager.class);
+        java.util.List<android.telephony.CellInfo> infos = java.util.Arrays.asList(
+            lte("10", 123456 * 256 + 3, 9410, -88, Integer.MAX_VALUE), lte("05", 5000 * 256 + 1, 1300, -104, 6));
+        Shadows.shadowOf(tm).setAllCellInfo(infos);
+        Shadows.shadowOf(tm).setCallbackCellInfos(infos);
+        a.findViewById(R.id.mine).performClick();
+        settle();
+        assertEquals("Minha antena", ((TextView) a.findViewById(R.id.title)).getText().toString());
+        shot(root, p + "a-conexao");
+        android.view.ViewGroup b = body(a);
+        assertTrue(((TextView) b.getChildAt(0)).getText().toString().startsWith("Vivo  4G"));
+        // Rede cai: o painel atualiza sozinho.
+        Shadows.shadowOf(tm).setAllCellInfo(new java.util.ArrayList<>());
+        Shadows.shadowOf(tm).setCallbackCellInfos(new java.util.ArrayList<>());
+        for (int i = 0; i < 3; i++) settle();
+        assertEquals("Sem leitura da rede", ((TextView) a.findViewById(R.id.subtitle)).getText().toString());
+        a.getOnBackPressedDispatcher().onBackPressed();
+        settle();
+        shot(root, p + "b-inicio");
     }
 
     @Test public void telas() throws Exception { percorrer("claro-"); }

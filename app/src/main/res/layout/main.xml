@@ -60,6 +60,10 @@
             <com.google.android.material.floatingactionbutton.FloatingActionButton android:id="@+id/locate"
                 android:layout_width="wrap_content" android:layout_height="wrap_content" android:src="@drawable/ic_locate"
                 android:contentDescription="Onde estou" app:backgroundTint="@color/surface" app:tint="@color/ink"/>
+            <com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton android:id="@+id/mine"
+                android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="12dp"
+                android:text="Minha antena" app:icon="@drawable/ic_phone" android:textColor="@color/ink"
+                app:iconTint="@color/ink" app:backgroundTint="@color/surface"/>
             <com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton android:id="@+id/near"
                 android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="12dp"
                 android:text="Mais próximas" app:icon="@drawable/ic_tower" android:textColor="@color/on_ink"

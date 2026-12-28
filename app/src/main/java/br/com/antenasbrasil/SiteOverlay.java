@@ -31,6 +31,7 @@ final class SiteOverlay extends Overlay {
     private Site selected;
     private Coverage coverage;
     private GeoPoint me, pin;
+    private List<Site> links = Collections.emptyList();
     private Hold hold;
 
     SiteOverlay(float dp, int surface, int ink, boolean night, Tap tap) {
@@ -50,6 +51,8 @@ final class SiteOverlay extends Overlay {
 
     void setItems(Collection<Site> list) { items = list; }
     void setMe(GeoPoint p) { me = p; }
+    /** Liga você às antenas candidatas; a primeira é a mais provável. */
+    void setLinks(List<Site> l) { links = l; }
     void setPin(GeoPoint p) { pin = p; }
     void setHold(Hold h) { hold = h; }
     void select(Site s, Coverage c) { selected = s; coverage = c; }
@@ -90,6 +93,18 @@ final class SiteOverlay extends Overlay {
             if (s.count == 1) marker(c, s, p, radius(s)); else donut(c, s, p);
         }
         if (dim >= 0) c.restoreToCount(dim);
+        if (me != null) for (int i = links.size() - 1; i >= 0; i--) {
+            Site s = links.get(i);
+            Point q = pj.toPixels(me, null);
+            pj.toPixels(new GeoPoint(s.lat, s.lon), p);
+            dash.setColor(night ? androidx.core.graphics.ColorUtils.blendARGB(Ops.COLORS[s.op], Color.WHITE, .5f) : Ops.COLORS[s.op]);
+            dash.setAlpha(i == 0 ? 255 : 130);
+            dash.setStrokeWidth((i == 0 ? 3.5f : 2) * dp);
+            dash.setPathEffect(i == 0 ? null : new DashPathEffect(new float[]{6 * dp, 6 * dp}, 0));
+            c.drawLine(q.x, q.y, p.x, p.y, dash);
+            if (i > 0) marker(c, s, p, 13 * dp);
+        }
+        dash.setStrokeWidth(2 * dp);
         if (selected != null) {
             pj.toPixels(new GeoPoint(selected.lat, selected.lon), p);
             marker(c, selected, p, 17 * dp);

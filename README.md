@@ -9,6 +9,7 @@ operadora, tecnologias, frequências, endereço e alcance estimado.
 - Mapa com filtro por operadora e por tecnologia (só 5G, por exemplo); os grupos mostram a proporção de cada uma
 - Busca por endereço, CEP ou ponto no mapa, com o sinal provável de cada operadora
 - Busca por cidade e lista das 30 antenas mais próximas, com distância e azimute
+- "Minha antena": operadora, tecnologia, frequência e sinal medidos pelo celular, com a antena mais provável
 - Alcance estimado por tecnologia, desenhado no mapa
 - Funciona sem internet (menos o fundo do mapa) e tem modo escuro
 
@@ -30,6 +31,11 @@ A Anatel não publica altura, potência nem azimute nesse arquivo, então **não
 ## Sinal provável
 Para o ponto buscado, usa a mesma conta com a melhor antena de cada operadora e geração. A folga até a perda
 máxima define a nota: 15 dB ou mais, forte; 5 a 15, médio; 0 a 5, fraco; abaixo disso, não deve pegar.
+
+## Minha antena
+Operadora, tecnologia, faixa, dBm e código da célula vêm do próprio celular. O arquivo da Anatel não traz o código
+da célula, então a antena é **deduzida**: mesma operadora, tecnologia e faixa, com a menor perda esperada até você,
+corrigida pelo avanço de tempo do 4G quando o aparelho informa.
 
 ## Compilar
 ```
