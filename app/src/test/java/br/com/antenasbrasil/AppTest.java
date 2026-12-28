@@ -31,20 +31,37 @@ public class AppTest {
     @Test public void banco() throws Exception {
         Db d = new Db(RuntimeEnvironment.getApplication());
         int total = 0;
-        for (Site s : d.clusters(-35, 6, -75, -28, 3, ALL)) total += s.count;
+        for (Site s : d.clusters(-35, 6, -75, -28, 3, ALL, null)) total += s.count;
         assertTrue(total > 100000);
         // A soma dos grupos e a consulta detalhada têm de bater na mesma área.
         int n = 0;
-        for (Site s : d.clusters(-20.55, -20.40, -54.70, -54.50, .01, ALL)) n += s.count;
-        assertEquals(n, d.sites(-20.55, -20.40, -54.70, -54.50, ALL).size());
+        for (Site s : d.clusters(-20.55, -20.40, -54.70, -54.50, .01, ALL, null)) n += s.count;
+        assertEquals(n, d.sites(-20.55, -20.40, -54.70, -54.50, ALL, null).size());
         boolean[] vivo = {true, false, false, false, false, false};
-        for (Site s : d.sites(-20.55, -20.40, -54.70, -54.50, vivo)) assertEquals(0, s.op);
-        List<Site> near = d.nearest(-20.4697, -54.6201, 30, ALL);
+        for (Site s : d.sites(-20.55, -20.40, -54.70, -54.50, vivo, null)) assertEquals(0, s.op);
+        List<Site> near = d.nearest(-20.4697, -54.6201, 30, ALL, null);
         assertEquals(30, near.size());
         for (int i = 1; i < 30; i++) assertTrue(near.get(i).distance >= near.get(i - 1).distance);
         assertEquals("Campo Grande", d.cities("campo grande").get(0).city);
         assertEquals("São Paulo", d.cities("sao paulo").get(0).city);
         assertTrue(d.cities("d'oeste").size() > 0);
+        d.close();
+    }
+
+    @Test public void tecnologia() throws Exception {
+        Db d = new Db(RuntimeEnvironment.getApplication());
+        for (String g : new String[]{"5G", "4G", "3G", "2G"}) {
+            int grouped = 0, all = 0;
+            for (Site s : d.clusters(-35, 6, -75, -28, 3, ALL, g)) grouped += s.count;
+            // Confere contra a lista completa, separando as gerações por igualdade exata.
+            for (Site s : d.sites(-35, 6, -75, -28, ALL, null))
+                if (java.util.Arrays.asList(s.tech.split("/")).contains(g)) all++;
+            assertEquals(all, grouped);
+            System.out.println("total " + g + ": " + all);
+            for (Site s : d.nearest(-20.4697, -54.6201, 30, ALL, g)) assertTrue(s.tech.contains(g));
+        }
+        boolean[] vivo = {true, false, false, false, false, false};
+        for (Site s : d.sites(-20.55, -20.40, -54.70, -54.50, vivo, "5G")) assertTrue(s.op == 0 && s.tech.contains("5G"));
         d.close();
     }
 
@@ -226,6 +243,25 @@ public class AppTest {
         m.invoke(a, java.util.Collections.singletonList(new Places("Zona rural de Jaraguari, MS", -20.20, -54.60, true)));
         settle();
         shot(root, p + "7-rural");
+        a.getOnBackPressedDispatcher().onBackPressed();
+        ((ViewGroup) a.findViewById(R.id.chips)).getChildAt(0).performClick();
+        android.widget.PopupMenu menu = org.robolectric.shadows.ShadowPopupMenu.getLatestPopupMenu();
+        assertEquals(5, menu.getMenu().size());
+        Shadows.shadowOf(menu).getOnMenuItemClickListener().onMenuItemClick(menu.getMenu().getItem(1));
+        m = null;
+        MapView map = a.findViewById(R.id.map);
+        map.getController().setZoom(12.5);
+        settle();
+        String st = ((TextView) a.findViewById(R.id.status)).getText().toString();
+        assertTrue(st, st.contains("5G"));
+        shot(root, p + "8-5g");
+        java.lang.reflect.Method det = MainActivity.class.getDeclaredMethod("details", Site.class);
+        det.setAccessible(true);
+        Db d = new Db(a);
+        det.invoke(a, d.nearest(-20.4697, -54.6201, 1, ALL, "5G").get(0));
+        d.close();
+        settle();
+        shot(root, p + "9-alcance5g");
     }
 
     @Test public void telas() throws Exception { percorrer("claro-"); }

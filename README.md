@@ -6,7 +6,7 @@ operadora, tecnologias, frequências, endereço e alcance estimado.
 **Baixar:** [apk/AntenasBrasil.apk](apk/AntenasBrasil.apk)
 
 ## O que faz
-- Mapa com filtro por operadora; os grupos mostram a proporção de cada uma
+- Mapa com filtro por operadora e por tecnologia (só 5G, por exemplo); os grupos mostram a proporção de cada uma
 - Busca por endereço, CEP ou ponto no mapa, com o sinal provável de cada operadora
 - Busca por cidade e lista das 30 antenas mais próximas, com distância e azimute
 - Alcance estimado por tecnologia, desenhado no mapa

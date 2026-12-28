@@ -35,10 +35,13 @@ final class Db {
         }
     }
 
-    private static String ops(boolean[] on) {
+    /** Condição de operadoras ligadas e, se gen não for nulo, de quem tem aquela tecnologia. */
+    private static String ops(boolean[] on, String gen) {
         StringBuilder b = new StringBuilder("(-1");
         for (int i = 0; i < on.length; i++) if (on[i]) b.append(',').append(i);
-        return b.append(')').toString();
+        b.append(')');
+        if (gen != null) b.append(" AND s.tech LIKE '%").append(gen).append("%'");
+        return b.append(' ').toString();
     }
 
     private static String box(double s, double n, double w, double e) {
@@ -46,12 +49,12 @@ final class Db {
     }
 
     /** Agrupa por célula de grade, com a contagem de cada operadora em mix. */
-    Collection<Site> clusters(double s, double n, double w, double e, double cell, boolean[] on) {
+    Collection<Site> clusters(double s, double n, double w, double e, double cell, boolean[] on, String gen) {
         String g = String.format(Locale.US,
             "CAST((s.lat+90)/%f AS INT) gy, CAST((s.lon+180)/%f AS INT) gx", cell, cell);
         Map<Long, Site> out = new HashMap<>();
         try (Cursor c = db.rawQuery("SELECT " + g + ",s.op op,COUNT(*),SUM(s.lat),SUM(s.lon) FROM site s WHERE"
-                + box(s, n, w, e) + "AND s.op IN " + ops(on) + " GROUP BY gy,gx,s.op", null)) {
+                + box(s, n, w, e) + "AND s.op IN " + ops(on, gen) + " GROUP BY gy,gx,s.op", null)) {
             while (c.moveToNext()) {
                 long k = c.getLong(0) << 32 | c.getLong(1);
                 Site x = out.get(k);
@@ -75,7 +78,7 @@ final class Db {
     int placesNear(double lat, double lon) {
         double dy = 2 / 110.5, dx = dy / Math.cos(Math.toRadians(lat));
         Set<String> places = new HashSet<>();
-        for (Site x : sites(lat - dy, lat + dy, lon - dx, lon + dx, ALL)) {
+        for (Site x : sites(lat - dy, lat + dy, lon - dx, lon + dx, ALL, null)) {
             Geo.fill(x, lat, lon);
             // Células de ~100 m juntam operadoras que dividem a mesma torre.
             if (x.distance <= 2000) places.add(Math.round(x.lat * 1000) + "/" + Math.round(x.lon * 1000));
@@ -83,10 +86,10 @@ final class Db {
         return places.size();
     }
 
-    List<Site> sites(double s, double n, double w, double e, boolean[] on) {
+    List<Site> sites(double s, double n, double w, double e, boolean[] on, String gen) {
         List<Site> out = new ArrayList<>();
         try (Cursor c = db.rawQuery("SELECT " + COLS + FROM + "WHERE" + box(s, n, w, e)
-                + "AND s.op IN " + ops(on), null)) {
+                + "AND s.op IN " + ops(on, gen), null)) {
             while (c.moveToNext()) {
                 Site x = new Site();
                 x.lat = c.getDouble(0); x.lon = c.getDouble(1); x.op = c.getInt(2);
@@ -100,12 +103,12 @@ final class Db {
     }
 
     /** As mais próximas: amplia o raio até o resultado ser garantidamente completo. */
-    List<Site> nearest(double lat, double lon, int limit, boolean[] on) {
+    List<Site> nearest(double lat, double lon, int limit, boolean[] on, String gen) {
         List<Site> hit = new ArrayList<>();
         for (double km = 2; km <= 512; km *= 2) {
             double dy = km / 110.5, dx = km / (110.5 * Math.max(0.2, Math.cos(Math.toRadians(lat))));
             hit.clear();
-            for (Site x : sites(lat - dy, lat + dy, lon - dx, lon + dx, on)) {
+            for (Site x : sites(lat - dy, lat + dy, lon - dx, lon + dx, on, gen)) {
                 Geo.fill(x, lat, lon);
                 if (x.distance <= km * 1000) hit.add(x);
             }
@@ -119,7 +122,7 @@ final class Db {
     List<Signal> signalAt(double lat, double lon, int area) {
         double km = Signal.radiusKm(area), dy = km / 110.5, dx = dy / Math.cos(Math.toRadians(lat));
         List<Site> near = new ArrayList<>();
-        for (Site x : sites(lat - dy, lat + dy, lon - dx, lon + dx, ALL)) {
+        for (Site x : sites(lat - dy, lat + dy, lon - dx, lon + dx, ALL, null)) {
             Geo.fill(x, lat, lon);
             if (x.distance <= km * 1000) near.add(x);
         }

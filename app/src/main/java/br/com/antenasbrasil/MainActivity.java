@@ -60,6 +60,7 @@ import org.osmdroid.views.MapView;
 import org.osmdroid.views.overlay.TilesOverlay;
 
 public class MainActivity extends AppCompatActivity implements LocationListener {
+    private static final String[] GENS = {null, "5G", "4G", "3G", "2G"};
     private static final Locale BR = new Locale("pt", "BR");
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -77,6 +78,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     private boolean centerOnFix, listOnFix, updating;
     private volatile int request;
     private int pick;
+    private String gen;
     private ArrayAdapter<String> rows;
     private final List<Runnable> choices = new ArrayList<>();
     private float dp;
@@ -205,6 +207,28 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     private void chips() {
         ChipGroup g = findViewById(R.id.chips);
         int[][] states = {{android.R.attr.state_checked}, {}};
+        Chip tech = new Chip(this);
+        tech.setCloseIconResource(R.drawable.ic_down);
+        tech.setCloseIconVisible(true);
+        tech.setChipStrokeWidth(dp);
+        tech.setChipCornerRadius(18 * dp);
+        paintTech(tech);
+        View.OnClickListener menu = v -> {
+            android.widget.PopupMenu m = new android.widget.PopupMenu(this, tech);
+            for (int i = 0; i < GENS.length; i++)
+                m.getMenu().add(0, i, i, i == 0 ? "Todas as tecnologias" : "Só com " + GENS[i])
+                    .setCheckable(true).setChecked(java.util.Objects.equals(GENS[i], gen));
+            m.setOnMenuItemClickListener(it -> {
+                gen = GENS[it.getItemId()];
+                paintTech(tech);
+                load();
+                return true;
+            });
+            m.show();
+        };
+        tech.setOnClickListener(menu);
+        tech.setOnCloseIconClickListener(menu);
+        g.addView(tech);
         for (int i = 0; i < Ops.NAMES.length; i++) {
             final int k = i;
             Chip c = new Chip(this);
@@ -220,6 +244,17 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
             c.setOnCheckedChangeListener((v, checked) -> { on[k] = checked; load(); });
             g.addView(c);
         }
+    }
+
+    private void paintTech(Chip c) {
+        int back = getColor(gen == null ? R.color.surface : R.color.ink), front = getColor(gen == null ? R.color.text : R.color.on_ink);
+        c.setText(gen == null ? "2G a 5G" : "Só " + gen);
+        c.setContentDescription("Filtrar por tecnologia: " + (gen == null ? "todas" : gen));
+        c.setCloseIconContentDescription("Escolher tecnologia");
+        c.setChipBackgroundColor(ColorStateList.valueOf(back));
+        c.setTextColor(front);
+        c.setCloseIconTint(ColorStateList.valueOf(front));
+        c.setChipStrokeColor(ColorStateList.valueOf(getColor(gen == null ? R.color.line : R.color.ink)));
     }
 
     private void setupSearch() {
@@ -442,17 +477,19 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
             w = b.getLonWest() - mx, e = b.getLonEast() + mx;
         final double cell = b.getLongitudeSpan() / map.getWidth() * px(62);
         final boolean[] sel = on.clone();
+        final String tech = gen;
         io.execute(() -> {
             if (id != request) return;
-            Collection<Site> list = zoom >= 14.5 ? db.sites(s, n, w, e, sel) : db.clusters(s, n, w, e, cell, sel);
+            Collection<Site> list = zoom >= 14.5 ? db.sites(s, n, w, e, sel, tech) : db.clusters(s, n, w, e, cell, sel, tech);
             int total = 0;
             for (Site x : list) total += x.count;
             final int t = total;
             ui.post(() -> {
                 if (id != request) return;
                 overlay.setItems(list);
-                status.setText(t == 0 ? "Nenhuma antena nesta área" : t == 1 ? "1 antena nesta área"
-                    : String.format(BR, "%,d antenas nesta área", t));
+                String what = tech == null ? "" : " " + tech;
+                status.setText(t == 0 ? "Nenhuma antena" + what + " nesta área" : t == 1 ? "1 antena" + what + " nesta área"
+                    : String.format(BR, "%,d antenas%s nesta área", t, what));
                 map.invalidate();
             });
         });
@@ -582,6 +619,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         g.setChipSpacingVertical(0);
         TextView strong = legend(s.op, true), limit = legend(s.op, false);
         Coverage first = Coverage.widest(list);
+        for (Coverage c : list) if (c.gen.equals(gen)) first = c;
         for (Coverage c : list) {
             Chip chip = new Chip(this);
             chip.setId(View.generateViewId());
@@ -743,13 +781,14 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         if (listOnFix && db != null) {
             listOnFix = false;
             boolean[] sel = on.clone();
+            String tech = gen;
             io.execute(() -> {
-                List<Site> r = db.nearest(l.getLatitude(), l.getLongitude(), 30, sel);
+                List<Site> r = db.nearest(l.getLatitude(), l.getLongitude(), 30, sel, tech);
                 ui.post(() -> {
                     if (gone()) return;
                     if (r.isEmpty()) say("Nenhuma antena encontrada.");
                     else {
-                        choose("Mais próximas de você", r);
+                        choose(tech == null ? "Mais próximas de você" : tech + " mais próximas de você", r);
                         frame(g, 15);
                     }
                 });
