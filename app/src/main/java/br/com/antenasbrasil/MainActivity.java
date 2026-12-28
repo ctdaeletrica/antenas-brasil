@@ -77,6 +77,8 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     private boolean centerOnFix, listOnFix, updating;
     private volatile int request;
     private int pick;
+    private ArrayAdapter<String> rows;
+    private final List<Runnable> choices = new ArrayList<>();
     private float dp;
 
     @Override protected void onCreate(Bundle state) {
@@ -129,6 +131,10 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         map.getController().setZoom(3.9);
         map.getController().setCenter(new GeoPoint(-14.5, -53.0));
         overlay = new SiteOverlay(dp, Color.WHITE, 0xFF14262E, night, this::tapped);
+        overlay.setHold((lat, lon) -> {
+            endSearch();
+            signal(lat, lon, "Ponto marcado no mapa");
+        });
         map.getOverlays().add(overlay);
         map.addMapListener(new MapListener() {
             @Override public boolean onScroll(ScrollEvent e) { schedule(); return false; }
@@ -220,9 +226,8 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         search = findViewById(R.id.search);
         ListView lv = findViewById(R.id.cities);
         ImageButton action = findViewById(R.id.action);
-        List<Site> found = new ArrayList<>();
-        ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
-        lv.setAdapter(ad);
+        rows = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
+        lv.setAdapter(rows);
         action.setOnClickListener(v -> { if (search.length() > 0) endSearch(); else about(); });
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
@@ -239,26 +244,140 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
                 if (!show) return;
                 io.execute(() -> {
                     List<Site> r = db.cities(q);
-                    ui.post(() -> {
-                        if (!q.equals(search.getText().toString())) return;
-                        found.clear();
-                        found.addAll(r);
-                        ad.clear();
-                        for (Site x : r) ad.add(String.format(BR, "%s, %s  ·  %,d antenas", x.city, x.uf, x.count));
-                        if (r.isEmpty()) ad.add("Nenhuma cidade encontrada");
-                        lv.getLayoutParams().height = px(Math.min(294, 49 * ad.getCount()));
-                        lv.requestLayout();
-                    });
+                    ui.post(() -> { if (q.equals(search.getText().toString())) suggest(q, r); });
                 });
             }
         });
-        lv.setOnItemClickListener((p, v, i, l) -> { if (i < found.size()) go(found.get(i)); });
-        search.setOnEditorActionListener((v, a, e) -> { if (!found.isEmpty()) go(found.get(0)); return true; });
+        lv.setOnItemClickListener((p, v, i, l) -> { if (i < choices.size()) choices.get(i).run(); });
+        // Enter: número ou vírgula indica endereço; senão, a primeira cidade da lista.
+        search.setOnEditorActionListener((v, a, e) -> {
+            String q = search.getText().toString();
+            if (q.trim().length() < 2) return true;
+            if (choices.size() < 2 || q.matches(".*[\\d,].*")) address(q);
+            else choices.get(1).run();
+            return true;
+        });
+    }
+
+    private void rows(List<String> names, List<Runnable> actions) {
+        choices.clear();
+        choices.addAll(actions);
+        rows.clear();
+        rows.addAll(names);
+        ListView lv = findViewById(R.id.cities);
+        int h = 0;
+        for (int i = 0; i < names.size() && h < px(300); i++) {
+            View v = rows.getView(i, null, lv);
+            v.measure(View.MeasureSpec.makeMeasureSpec(map.getWidth() - px(32), View.MeasureSpec.EXACTLY), 0);
+            h += v.getMeasuredHeight() + 1;
+        }
+        lv.getLayoutParams().height = Math.min(px(300), h);
+        lv.requestLayout();
+    }
+
+    private void suggest(String q, List<Site> cities) {
+        List<String> names = new ArrayList<>();
+        List<Runnable> run = new ArrayList<>();
+        names.add("Ver o sinal em “" + q.trim() + "”");
+        run.add(() -> address(q));
+        for (Site x : cities) {
+            names.add(String.format(BR, "%s, %s  ·  %,d antenas", x.city, x.uf, x.count));
+            run.add(() -> go(x));
+        }
+        rows(names, run);
+    }
+
+    private void address(String q) {
+        rows(java.util.Collections.singletonList("Procurando o endereço…"), new ArrayList<>());
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            List<Places> found = null;
+            try { found = Places.find(app, q, Places.OSM); } catch (Exception e) { /* sem rede: found fica nulo */ }
+            final List<Places> r = found;
+            ui.post(() -> { if (!gone() && q.equals(search.getText().toString())) places(r); });
+        }).start();
+    }
+
+    private void places(List<Places> r) {
+        if (r == null || r.isEmpty()) {
+            rows(java.util.Collections.singletonList(r == null ? "Sem conexão para procurar o endereço. "
+                + "Você também pode segurar o dedo no ponto do mapa."
+                : "Endereço não encontrado. Inclua a cidade, por exemplo: Rua 14 de Julho 1500, Campo Grande"),
+                new ArrayList<>());
+            return;
+        }
+        if (r.size() == 1) { pick(r.get(0)); return; }
+        List<String> names = new ArrayList<>();
+        List<Runnable> run = new ArrayList<>();
+        for (Places p : r) { names.add(p.name); run.add(() -> pick(p)); }
+        rows(names, run);
+    }
+
+    private void pick(Places p) {
+        endSearch();
+        signal(p.lat, p.lon, p.rough ? "Local aproximado: " + p.name : p.name);
+    }
+
+    /** Diz se cada operadora deve pegar no ponto. */
+    private void signal(double lat, double lon, String name) {
+        if (db == null) return;
+        final int id = ++pick;
+        io.execute(() -> {
+            int area = Coverage.area(db.placesNear(lat, lon));
+            List<Signal> r = db.signalAt(lat, lon, area);
+            ui.post(() -> { if (id == pick && !gone()) signal(new GeoPoint(lat, lon), name, area, r); });
+        });
+    }
+
+    private void signal(GeoPoint at, String name, int area, List<Signal> list) {
+        overlay.select(null, null);
+        overlay.setPin(at);
+        openSheet("Sinal provável aqui", name, -1);
+        TextView sum = label(Signal.summary(list), 16, R.color.text, true);
+        sum.setPadding(0, 0, 0, px(8));
+        body.addView(sum);
+        for (Signal s : list) {
+            divider();
+            Site from = s.site();
+            boolean hit = s.level() > Signal.NONE;
+            LinearLayout row = row(s.op, s.operator, hit ? s.detail() : from == null
+                ? "Nenhuma antena em " + Math.round(Signal.radiusKm(area)) + " km" : "Antena longe demais",
+                from == null ? "" : Geo.distance(from.distance));
+            LinearLayout mid = (LinearLayout) row.getChildAt(1);
+            LinearLayout line = new LinearLayout(this);
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.setPadding(0, px(2), 0, px(2));
+            LinearLayout bars = new LinearLayout(this);
+            bars.setGravity(Gravity.BOTTOM);
+            for (int i = 1; i <= 3; i++) {
+                View b = new View(this);
+                b.setBackgroundColor(getColor(i <= s.level() ? R.color.ink : R.color.line));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(px(5), px(4 + 4 * i));
+                lp.setMarginEnd(px(2));
+                bars.addView(b, lp);
+            }
+            line.addView(bars);
+            TextView t = label(Signal.LONG[s.level()] + (s.oldOnly() ? ", só 2G/3G" : ""), 15, R.color.text, false);
+            t.setPadding(px(6), 0, 0, 0);
+            line.addView(t);
+            mid.addView(line, 1);
+            if (from != null) row.setOnClickListener(v -> details(from));
+            body.addView(row);
+        }
+        divider();
+        TextView note = label("Estimativa pela distância e frequência das antenas, para " + Coverage.AREA[area]
+            + ". Não considera morros, prédios, direção da antena nem rede cheia. Antes de trocar de operadora, teste com um "
+            + "chip no local.\n\nToque em uma operadora para ver a antena. Segure o dedo no mapa para testar outro ponto.",
+            13, R.color.muted, false);
+        note.setPadding(0, px(10), 0, 0);
+        body.addView(note);
+        frame(at, area == Coverage.RURAL ? 11.5 : 15);
     }
 
     private void go(Site city) {
         endSearch();
         closeSheet();
+        overlay.setPin(null);
         map.getController().setZoom(13.0);
         map.getController().setCenter(new GeoPoint(city.lat, city.lon));
     }
@@ -367,35 +486,39 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         body.addView(v, new LinearLayout.LayoutParams(-1, Math.max(1, px(1))));
     }
 
+    private LinearLayout row(int op, String title, String sub, String end) {
+        TypedValue ripple = new TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, px(12), 0, px(12));
+        row.setBackgroundResource(ripple.resourceId);
+        TextView b = label("", 16, R.color.on_ink, true);
+        b.setTextColor(Color.WHITE);
+        b.setGravity(Gravity.CENTER);
+        badge(b, op);
+        row.addView(b, new LinearLayout.LayoutParams(px(38), px(38)));
+        LinearLayout mid = new LinearLayout(this);
+        mid.setOrientation(LinearLayout.VERTICAL);
+        mid.addView(label(title, 16, R.color.text, true));
+        mid.addView(label(sub, 13, R.color.muted, false));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+        lp.setMargins(px(14), 0, px(12), 0);
+        row.addView(mid, lp);
+        TextView d = label(end, 13, R.color.text, false);
+        d.setGravity(Gravity.END);
+        row.addView(d);
+        return row;
+    }
+
     private void choose(String title, List<Site> list) {
         overlay.select(null, null);
         pick++;
         openSheet(title, "Toque em uma para ver o alcance", -1);
-        TypedValue ripple = new TypedValue();
-        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true);
         for (Site s : list) {
             if (me != null) Geo.fill(s, me.getLatitude(), me.getLongitude());
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, px(12), 0, px(12));
-            row.setBackgroundResource(ripple.resourceId);
-            TextView b = label("", 16, R.color.on_ink, true);
-            b.setTextColor(Color.WHITE);
-            b.setGravity(Gravity.CENTER);
-            badge(b, s.op);
-            row.addView(b, new LinearLayout.LayoutParams(px(38), px(38)));
-            LinearLayout mid = new LinearLayout(this);
-            mid.setOrientation(LinearLayout.VERTICAL);
-            mid.addView(label(title(s), 16, R.color.text, true));
-            mid.addView(label(s.address.isEmpty() ? s.city : s.address, 13, R.color.muted, false));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-            lp.setMargins(px(14), 0, px(12), 0);
-            row.addView(mid, lp);
-            if (s.distance >= 0) {
-                TextView d = label(Geo.text(s).replace(" · ", "\n"), 13, R.color.text, false);
-                d.setGravity(Gravity.END);
-                row.addView(d);
-            }
+            LinearLayout row = row(s.op, title(s), s.address.isEmpty() ? s.city : s.address,
+                me == null ? "" : Geo.text(s).replace(" · ", "\n"));
             row.setOnClickListener(v -> details(s));
             body.addView(row);
             divider();
@@ -444,7 +567,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         al.setMargins(0, px(12), 0, px(8));
         body.addView(actions, al);
 
-        if (s.distance >= 0) fact("Distância até você", Geo.text(s) + " (norte verdadeiro)");
+        if (me != null) fact("Distância até você", Geo.text(s) + " (norte verdadeiro)");
         fact("Frequências", s.bands.replace("; ", "\n"));
         fact("Empresa", s.operator);
         fact("Coordenadas", String.format(Locale.US, "%.6f, %.6f", s.lat, s.lon));
@@ -552,7 +675,8 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
                 + "\nFonte: Anatel, dados abertos (CC-BY)\n\nO app procura dados novos toda semana e baixa a base "
                 + "publicada a cada mês (cerca de 7 MB).\n\nUma antena licenciada pode estar desligada, e a mais "
                 + "próxima nem sempre é a que atende o seu aparelho. O alcance é uma estimativa de cálculo, não uma "
-                + "medição.\n\nMapa: © colaboradores do OpenStreetMap. App independente, sem vínculo com a Anatel ou "
+                + "medição.\n\nAo buscar um endereço, o texto é enviado ao serviço de localização do Android (Google) ou, se ele "
+                + "não responder, ao OpenStreetMap.\n\nMapa: © colaboradores do OpenStreetMap. App independente, sem vínculo com a Anatel ou "
                 + "as operadoras.";
             ui.post(() -> {
                 if (!gone()) new MaterialAlertDialogBuilder(this).setTitle("Antenas Brasil " + BuildConfig.VERSION_NAME)

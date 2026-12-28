@@ -134,6 +134,52 @@ public class AppTest {
         } finally { h.shutdown(); }
     }
 
+    @Test public void sinal() throws Exception {
+        Db d = new Db(RuntimeEnvironment.getApplication());
+        // Lugares: centro de Campo Grande, chácara ao norte, meio do Pantanal, interior do Amazonas.
+        double[][] p = {{-20.4697, -54.6201}, {-20.20, -54.60}, {-18.40, -56.80}, {-5.5, -67.5}};
+        for (double[] x : p) {
+            int area = Coverage.area(d.placesNear(x[0], x[1]));
+            List<Signal> r = d.signalAt(x[0], x[1], area);
+            System.out.println("sinal " + x[0] + "," + x[1] + " " + Coverage.AREA[area] + ": " + Signal.summary(r));
+            for (Signal s : r) System.out.println("sinal    " + s.operator + " " + Signal.LONG[s.level()] + " [" + s.detail() + "] "
+                + (s.site() == null ? "-" : Geo.distance(s.site().distance)));
+        }
+        List<Signal> city = d.signalAt(-20.4697, -54.6201, Coverage.URBAN);
+        for (int i = 0; i < 3; i++) assertEquals(Signal.STRONG, city.get(i).level());
+        List<Signal> none = d.signalAt(-5.5, -67.5, Coverage.RURAL);
+        assertEquals(3, none.size());
+        for (Signal s : none) assertEquals(Signal.NONE, s.level());
+        d.close();
+        // A nota tem de concordar com os círculos do mapa.
+        for (int a = 0; a < 3; a++) for (int f : new int[]{700, 1800, 3500}) {
+            assertEquals(140, Coverage.loss(f, a, Coverage.meters(f, a, 140)), .001);
+            assertEquals(125, Coverage.loss(f, a, Coverage.meters(f, a, 125)), .001);
+        }
+    }
+
+    @Test public void endereco() throws Exception {
+        android.content.Context c = RuntimeEnvironment.getApplication();
+        org.robolectric.shadows.ShadowGeocoder.setIsPresent(false);
+        okhttp3.mockwebserver.MockWebServer h = new okhttp3.mockwebserver.MockWebServer();
+        h.enqueue(new okhttp3.mockwebserver.MockResponse().setBody("[{\"lat\":\"-20.46\",\"lon\":\"-54.61\",\"addresstype\":\"road\","
+            + "\"display_name\":\"Rua 14 de Julho, Campo Grande\"},{\"lat\":\"40\",\"lon\":\"-8\",\"display_name\":\"Portugal\"}]"));
+        h.enqueue(new okhttp3.mockwebserver.MockResponse().setBody("[]"));
+        h.start();
+        try {
+            String base = "http://127.0.0.1:" + h.getPort();
+            List<Places> r = Places.find(c, "Rua 14 de Julho, 1500", base);
+            assertEquals(1, r.size());
+            assertFalse(r.get(0).rough);
+            assertTrue(h.takeRequest().getPath().contains("q=Rua+14+de+Julho%2C+1500"));
+            assertTrue(Places.find(c, "79002333", base).isEmpty());
+            assertTrue(h.takeRequest().getPath().endsWith("q=79002-333"));
+        } finally {
+            h.shutdown();
+            org.robolectric.shadows.ShadowGeocoder.setIsPresent(true);
+        }
+    }
+
     static android.widget.LinearLayout body(MainActivity a) { return a.findViewById(R.id.body); }
 
     void percorrer(String p) throws Exception {
@@ -168,6 +214,18 @@ public class AppTest {
         settle();
         assertEquals(View.VISIBLE, a.findViewById(R.id.buttons).getVisibility());
         shot(root, p + "5-cidade");
+        java.lang.reflect.Method m = MainActivity.class.getDeclaredMethod("places", List.class);
+        m.setAccessible(true);
+        ((TextView) a.findViewById(R.id.search)).setText("Rua 14 de Julho, 1500");
+        settle();
+        m.invoke(a, java.util.Collections.singletonList(
+            new Places("Rua 14 de Julho, 1500, Centro, Campo Grande, MS", -20.4640, -54.6165, false)));
+        settle();
+        assertEquals("Sinal provável aqui", ((TextView) a.findViewById(R.id.title)).getText().toString());
+        shot(root, p + "6-sinal");
+        m.invoke(a, java.util.Collections.singletonList(new Places("Zona rural de Jaraguari, MS", -20.20, -54.60, true)));
+        settle();
+        shot(root, p + "7-rural");
     }
 
     @Test public void telas() throws Exception { percorrer("claro-"); }

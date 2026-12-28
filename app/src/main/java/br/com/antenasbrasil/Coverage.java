@@ -10,7 +10,8 @@ import java.util.List;
 final class Coverage {
     static final int URBAN = 0, SUBURBAN = 1, RURAL = 2;
     static final String[] AREA = {"área urbana densa", "área urbana aberta", "área rural"};
-    private static final double MAX_LOSS = 140, INDOOR = 15, TOWER = 30;
+    static final double MAX_LOSS = 140, INDOOR = 15;
+    private static final double TOWER = 30;
 
     final String gen;
     final int mhz;
@@ -28,11 +29,22 @@ final class Coverage {
     }
 
     static double meters(int mhz, int area, double loss) {
+        return 1000 * Math.pow(10, (loss - at1km(mhz, area)) / slope());
+    }
+
+    /** Perda em dB à distância dada; o inverso de meters(). */
+    static double loss(int mhz, int area, double meters) {
+        return at1km(mhz, area) + slope() * Math.log10(Math.max(30, meters) / 1000);
+    }
+
+    private static double slope() { return 44.9 - 6.55 * Math.log10(TOWER); }
+
+    private static double at1km(int mhz, int area) {
         double lf = Math.log10(mhz), lh = Math.log10(TOWER);
         double at1km = (mhz <= 1500 ? 69.55 + 26.16 * lf : 46.3 + 33.9 * lf) - 13.82 * lh;
         if (area == SUBURBAN) at1km -= 2 * Math.pow(Math.log10(mhz / 28.0), 2) + 5.4;
         if (area == RURAL) at1km -= 4.78 * lf * lf - 18.33 * lf + 40.94;
-        return 1000 * Math.pow(10, (loss - at1km) / (44.9 - 6.55 * lh));
+        return at1km;
     }
 
     /** Uma estimativa por geração, sempre pela faixa mais baixa, que é a que chega mais longe. */

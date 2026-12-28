@@ -18,6 +18,7 @@ import org.osmdroid.views.overlay.Overlay;
 
 final class SiteOverlay extends Overlay {
     interface Tap { void onTap(List<Site> hit); }
+    interface Hold { void onHold(double lat, double lon); }
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), ring = new Paint(Paint.ANTI_ALIAS_FLAG),
         arc = new Paint(Paint.ANTI_ALIAS_FLAG), dash = new Paint(Paint.ANTI_ALIAS_FLAG),
@@ -29,7 +30,8 @@ final class SiteOverlay extends Overlay {
     private Collection<Site> items = Collections.emptyList();
     private Site selected;
     private Coverage coverage;
-    private GeoPoint me;
+    private GeoPoint me, pin;
+    private Hold hold;
 
     SiteOverlay(float dp, int surface, int ink, boolean night, Tap tap) {
         this.night = night;
@@ -48,6 +50,8 @@ final class SiteOverlay extends Overlay {
 
     void setItems(Collection<Site> list) { items = list; }
     void setMe(GeoPoint p) { me = p; }
+    void setPin(GeoPoint p) { pin = p; }
+    void setHold(Hold h) { hold = h; }
     void select(Site s, Coverage c) { selected = s; coverage = c; }
 
     private float radius(Site s) {
@@ -90,6 +94,20 @@ final class SiteOverlay extends Overlay {
             pj.toPixels(new GeoPoint(selected.lat, selected.lon), p);
             marker(c, selected, p, 17 * dp);
         }
+        if (pin != null) {
+            pj.toPixels(pin, p);
+            float h = 26 * dp, r = 11 * dp;
+            android.graphics.Path drop = new android.graphics.Path();
+            drop.moveTo(p.x, p.y);
+            drop.lineTo(p.x - r * .86f, p.y - h + r * .5f);
+            drop.lineTo(p.x + r * .86f, p.y - h + r * .5f);
+            drop.close();
+            fill.setColor(0xFFFFB300);
+            c.drawPath(drop, fill);
+            c.drawCircle(p.x, p.y - h, r, fill);
+            fill.setColor(0xFF14262E);
+            c.drawCircle(p.x, p.y - h, 4 * dp, fill);
+        }
         if (me != null) {
             pj.toPixels(me, p);
             fill.setColor(0x401E88E5);
@@ -128,6 +146,13 @@ final class SiteOverlay extends Overlay {
         float room = 2 * (r - 4 * dp), width = text.measureText(t);
         if (width > room) text.setTextSize(11 * dp * room / width);
         c.drawText(t, p.x, p.y + 4 * dp, text);
+    }
+
+    @Override public boolean onLongPress(MotionEvent e, MapView map) {
+        if (hold == null) return false;
+        org.osmdroid.api.IGeoPoint g = map.getProjection().fromPixels((int) e.getX(), (int) e.getY());
+        hold.onHold(g.getLatitude(), g.getLongitude());
+        return true;
     }
 
     @Override public boolean onSingleTapConfirmed(MotionEvent e, MapView map) {

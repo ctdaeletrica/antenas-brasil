@@ -87,10 +87,11 @@ final class Updater {
         prefs(c).edit().putString("iso", iso).commit();
     }
 
-    private static byte[] get(String url) throws IOException {
+    static byte[] get(String url) throws IOException {
         HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
         h.setConnectTimeout(20000);
         h.setReadTimeout(30000);
+        h.setRequestProperty("User-Agent", "AntenasBrasil/" + BuildConfig.VERSION_NAME);
         try {
             if (h.getResponseCode() != 200) throw new IOException("Servidor respondeu " + h.getResponseCode());
             return read(h.getInputStream());

@@ -18,8 +18,8 @@
                         app:tint="@color/muted" android:importantForAccessibility="no"/>
                     <EditText android:id="@+id/search" android:layout_width="0dp" android:layout_height="match_parent"
                         android:layout_weight="1" android:layout_marginStart="12dp" android:background="@null"
-                        android:hint="Buscar cidade" android:textColorHint="@color/muted" android:textColor="@color/text"
-                        android:textSize="17sp" android:inputType="textCapWords" android:imeOptions="actionSearch"
+                        android:hint="Endereço, CEP ou cidade" android:textColorHint="@color/muted" android:textColor="@color/text"
+                        android:textSize="17sp" android:inputType="textCapWords|textNoSuggestions" android:imeOptions="actionSearch"
                         android:maxLines="1"/>
                     <ImageButton android:id="@+id/action" android:layout_width="48dp" android:layout_height="48dp"
                         android:background="?attr/selectableItemBackgroundBorderless" android:src="@drawable/ic_info"

@@ -18,10 +18,11 @@ final class Geo {
     }
 
     static String text(Site s) {
-        Locale br = new Locale("pt", "BR");
-        String d = s.distance < 1000 ? Math.round(s.distance) + " m"
-            : String.format(br, "%.1f km", s.distance / 1000);
         String[] r = {"N", "NE", "L", "SE", "S", "SO", "O", "NO"};
-        return d + " · " + Math.round(s.bearing) % 360 + "° " + r[(int) Math.round(s.bearing / 45) % 8];
+        return distance(s.distance) + " · " + Math.round(s.bearing) % 360 + "° " + r[(int) Math.round(s.bearing / 45) % 8];
+    }
+
+    static String distance(double m) {
+        return m < 1000 ? Math.round(m) + " m" : String.format(new Locale("pt", "BR"), "%.1f km", m / 1000);
     }
 }

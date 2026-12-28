@@ -7,6 +7,7 @@ operadora, tecnologias, frequências, endereço e alcance estimado.
 
 ## O que faz
 - Mapa com filtro por operadora; os grupos mostram a proporção de cada uma
+- Busca por endereço, CEP ou ponto no mapa, com o sinal provável de cada operadora
 - Busca por cidade e lista das 30 antenas mais próximas, com distância e azimute
 - Alcance estimado por tecnologia, desenhado no mapa
 - Funciona sem internet (menos o fundo do mapa) e tem modo escuro
@@ -25,6 +26,10 @@ Okumura-Hata até 1500 MHz e COST-231 acima, com torre de 30 m, celular a 1,5 m 
 ao ar livre (125 dB para sinal forte). O tipo de área vem da quantidade de locais com antena em 2 km.
 COST-231 foi validado até 2 GHz: nas faixas de 2300 MHz para cima, inclusive o 5G, a incerteza é maior.
 A Anatel não publica altura, potência nem azimute nesse arquivo, então **não é medição de cobertura**.
+
+## Sinal provável
+Para o ponto buscado, usa a mesma conta com a melhor antena de cada operadora e geração. A folga até a perda
+máxima define a nota: 15 dB ou mais, forte; 5 a 15, médio; 0 a 5, fraco; abaixo disso, não deve pegar.
 
 ## Compilar
 ```
