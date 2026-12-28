@@ -30,6 +30,9 @@ final class SiteOverlay extends Overlay {
     private Collection<Site> items = Collections.emptyList();
     private Site selected;
     private Coverage coverage;
+    private Reach reach;
+    private android.graphics.Bitmap stain;
+    private final Paint smooth = new Paint(Paint.FILTER_BITMAP_FLAG);
     private GeoPoint me, pin;
     private List<Site> links = Collections.emptyList();
     private Hold hold;
@@ -55,7 +58,10 @@ final class SiteOverlay extends Overlay {
     void setLinks(List<Site> l) { links = l; }
     void setPin(GeoPoint p) { pin = p; }
     void setHold(Hold h) { hold = h; }
-    void select(Site s, Coverage c) { selected = s; coverage = c; }
+    void select(Site s, Coverage c) { selected = s; coverage = c; setReach(null, null); }
+    /** Mancha com relevo no lugar dos círculos. */
+    void setReach(Reach r, android.graphics.Bitmap b) { reach = r; stain = b; }
+    int stainColor(int op) { return night ? androidx.core.graphics.ColorUtils.blendARGB(Ops.COLORS[op], Color.WHITE, .5f) : Ops.COLORS[op]; }
 
     private float radius(Site s) {
         return s.count == 1 ? 12 * dp : (15 + 2.6f * (float) Math.log10(s.count)) * dp;
@@ -70,7 +76,11 @@ final class SiteOverlay extends Overlay {
 
     @Override public void draw(Canvas c, Projection pj) {
         Point p = new Point();
-        if (selected != null && coverage != null) {
+        if (reach != null) {
+            pj.toPixels(new GeoPoint(reach.lat, reach.lon), p);
+            float h = pj.metersToPixels((float) reach.radius, reach.lat, pj.getZoomLevel());
+            c.drawBitmap(stain, null, new RectF(p.x - h, p.y - h, p.x + h, p.y + h), smooth);
+        } else if (selected != null && coverage != null) {
             pj.toPixels(new GeoPoint(selected.lat, selected.lon), p);
             int color = Ops.COLORS[selected.op];
             if (night) color = androidx.core.graphics.ColorUtils.blendARGB(color, Color.WHITE, .5f);

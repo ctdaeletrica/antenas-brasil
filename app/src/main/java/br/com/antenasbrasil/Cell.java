@@ -155,7 +155,7 @@ final class Cell {
                     if (v == mhz && pass == 0 || pass == 1 && (f == 0 || v < f)) f = v;
                 }
                 if (f == 0) continue;
-                double loss = Coverage.loss(f, area, s.distance);
+                double loss = Coverage.loss(f, area, s.distance, s.relief);
                 if (timing > 0) loss += 6 * Math.abs(s.distance - timing) / Math.max(150, timing * .2);
                 out.add(new Guess(s, loss));
             }

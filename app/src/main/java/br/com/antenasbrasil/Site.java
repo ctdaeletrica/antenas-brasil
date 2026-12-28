@@ -7,4 +7,5 @@ final class Site {
     int[] mix;
     String station, operator, tech, bands, address, city, uf;
     double distance = -1, bearing;
+    Relief relief = Relief.FLAT;
 }

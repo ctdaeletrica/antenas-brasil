@@ -10,8 +10,8 @@ operadora, tecnologias, frequências, endereço e alcance estimado.
 - Busca por endereço, CEP ou ponto no mapa, com o sinal provável de cada operadora
 - Busca por cidade e lista das 30 antenas mais próximas, com distância e azimute
 - "Minha antena": operadora, tecnologia, frequência e sinal medidos pelo celular, com a antena mais provável
-- Alcance estimado por tecnologia, desenhado no mapa
-- Funciona sem internet (menos o fundo do mapa) e tem modo escuro
+- Alcance estimado por tecnologia, com a sombra dos morros desenhada no mapa
+- Funciona sem internet (menos o fundo do mapa, a busca de endereço e o relevo ainda não baixado) e tem modo escuro
 
 ## Atualização automática
 1. Todo dia 3, `.github/workflows/atualizar-dados.yml` baixa o arquivo da Anatel, gera a base,
@@ -27,6 +27,12 @@ Okumura-Hata até 1500 MHz e COST-231 acima, com torre de 30 m, celular a 1,5 m 
 ao ar livre (125 dB para sinal forte). O tipo de área vem da quantidade de locais com antena em 2 km.
 COST-231 foi validado até 2 GHz: nas faixas de 2300 MHz para cima, inclusive o 5G, a incerteza é maior.
 A Anatel não publica altura, potência nem azimute nesse arquivo, então **não é medição de cobertura**.
+
+## Relevo
+As altitudes vêm dos Terrain Tiles públicos na AWS (Mapzen; SRTM, GMTED2010, ETOPO1), baixadas quando necessário e
+guardadas em cache. Para cada trajeto entram a altura da torre sobre o terreno médio (30 a 100 m) e a difração no
+obstáculo principal (gume de faca, ITU-R P.526), descontada a do chão plano, que o Hata já contém. Saliências de até
+5 m (rural) ou 10 m (urbano) são ignoradas. Sem internet, o app volta ao cálculo de terreno plano e avisa.
 
 ## Sinal provável
 Para o ponto buscado, usa a mesma conta com a melhor antena de cada operadora e geração. A folga até a perda

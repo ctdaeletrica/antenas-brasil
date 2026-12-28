@@ -64,6 +64,9 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     private static final Locale BR = new Locale("pt", "BR");
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    /** Relevo: baixa e calcula fora da fila do banco. */
+    private final ExecutorService relief = Executors.newSingleThreadExecutor();
+    private volatile long reliefFailed;
     private final boolean[] on = new boolean[Ops.NAMES.length];
     private final Runnable reload = this::load;
     private MapView map;
@@ -78,6 +81,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     private boolean centerOnFix, listOnFix, connOnFix, updating, live, resumed;
     private volatile int request;
     private int pick;
+    private volatile int reachJob;
     private String gen;
     private ArrayAdapter<String> rows;
     private final List<Runnable> choices = new ArrayList<>();
@@ -359,17 +363,42 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     /** Diz se cada operadora deve pegar no ponto. */
     private void signal(double lat, double lon, String name) {
         if (db == null) return;
+        overlay.select(null, null);
+        overlay.setPin(new GeoPoint(lat, lon));
+        openSheet("Sinal provável aqui", name, -1);
+        body.addView(label("Calculando com o relevo da região…", 15, R.color.muted, false));
+        frame(new GeoPoint(lat, lon), 15);
         final int id = ++pick;
         io.execute(() -> {
             int area = Coverage.area(db.placesNear(lat, lon));
-            List<Signal> r = db.signalAt(lat, lon, area);
-            ui.post(() -> { if (id == pick && !gone()) signal(new GeoPoint(lat, lon), name, area, r); });
+            List<Site> near = db.within(lat, lon, area);
+            onRelief(() -> {
+                boolean hills = hills(near, lat, lon, area);
+                List<Signal> r = Signal.at(near, area);
+                ui.post(() -> { if (id == pick && !gone()) signal(new GeoPoint(lat, lon), name, area, hills, r); });
+            });
         });
     }
 
-    private void signal(GeoPoint at, String name, int area, List<Signal> list) {
-        overlay.select(null, null);
-        overlay.setPin(at);
+    private void onRelief(Runnable r) {
+        try { relief.execute(r); } catch (java.util.concurrent.RejectedExecutionException e) { /* tela fechada */ }
+    }
+
+    /** Anota o relevo nas antenas; falso se não deu para baixar as altitudes. */
+    private boolean hills(List<Site> near, double lat, double lon, int area) {
+        if (near.isEmpty()) return true;
+        // Depois de uma falha espera um minuto, para o painel ao vivo não travar sem internet.
+        if (System.currentTimeMillis() - reliefFailed < 60000) return false;
+        try {
+            Terrain.load(getApplicationContext(), Terrain.URL, lat, lon, Signal.radiusKm(area) * 1000).apply(near, lat, lon, area);
+            return true;
+        } catch (Exception e) {
+            reliefFailed = System.currentTimeMillis();
+            return false;
+        }
+    }
+
+    private void signal(GeoPoint at, String name, int area, boolean hills, List<Signal> list) {
         openSheet("Sinal provável aqui", name, -1);
         TextView sum = label(Signal.summary(list), 16, R.color.text, true);
         sum.setPadding(0, 0, 0, px(8));
@@ -379,7 +408,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
             Site from = s.site();
             boolean hit = s.level() > Signal.NONE;
             LinearLayout row = row(s.op, s.operator, hit ? s.detail() : from == null
-                ? "Nenhuma antena em " + Math.round(Signal.radiusKm(area)) + " km" : "Antena longe demais",
+                ? "Nenhuma antena em " + Math.round(Signal.radiusKm(area)) + " km" : "Longe demais ou atrás de morro",
                 from == null ? "" : Geo.distance(from.distance));
             LinearLayout mid = (LinearLayout) row.getChildAt(1);
             LinearLayout line = new LinearLayout(this);
@@ -403,8 +432,9 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
             body.addView(row);
         }
         divider();
-        TextView note = label("Estimativa pela distância e frequência das antenas, para " + Coverage.AREA[area]
-            + ". Não considera morros, prédios, direção da antena nem rede cheia. Antes de trocar de operadora, teste com um "
+        TextView note = label("Estimativa pela distância, frequência" + (hills ? " e relevo" : "") + " das antenas, para "
+            + Coverage.AREA[area] + ". " + (hills ? "" : "Sem internet para baixar o relevo, os morros ficaram de fora. ")
+            + "Não considera prédios, direção da antena nem rede cheia. Antes de trocar de operadora, teste com um "
             + "chip no local.\n\nToque em uma operadora para ver a antena. Segure o dedo no mapa para testar outro ponto.",
             13, R.color.muted, false);
         note.setPadding(0, px(10), 0, 0);
@@ -621,6 +651,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         g.setSelectionRequired(true);
         g.setChipSpacingVertical(0);
         TextView strong = legend(s.op, true), limit = legend(s.op, false);
+        TextView hills = label("", 14, R.color.text, false);
         Coverage first = Coverage.widest(list);
         for (Coverage c : list) if (c.gen.equals(gen)) first = c;
         for (Coverage c : list) {
@@ -639,6 +670,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
                 strong.setText("Sinal forte, até dentro de casa: " + Coverage.text(c.strong));
                 limit.setText("Limite, ao ar livre: " + Coverage.text(c.limit));
                 show(s, c);
+                reach(s, c, area, strong, limit, hills);
             });
             g.addView(chip);
             if (c == first) chip.setChecked(true);
@@ -646,11 +678,48 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         body.addView(g);
         body.addView((View) strong.getParent());
         body.addView((View) limit.getParent());
-        TextView note = label("Estimativa para " + Coverage.AREA[area] + ", supondo torre de 30 m. Prédios, morros, potência "
+        hills.setPadding(0, px(6), 0, 0);
+        body.addView(hills);
+        TextView note = label("Estimativa para " + Coverage.AREA[area] + ", supondo torre de 30 m. Prédios, árvores, potência "
             + "e direção da antena mudam o alcance real" + (area == Coverage.RURAL ? "."
             : ", e na cidade o celular costuma trocar para uma antena vizinha antes do limite."), 13, R.color.muted, false);
         note.setPadding(0, px(6), 0, 0);
         body.addView(note);
+    }
+
+    /** Troca os círculos pela mancha com relevo assim que as altitudes chegam. */
+    private void reach(Site s, Coverage c, int area, TextView strong, TextView limit, TextView hills) {
+        final int id = pick, job = ++reachJob, color = overlay.stainColor(s.op);
+        hills.setText("Calculando o relevo…");
+        onRelief(() -> {
+            if (job != reachJob) return;
+            Reach r = null;
+            android.graphics.Bitmap b = null;
+            try {
+                r = new Reach(s, c, area, Terrain.load(getApplicationContext(), Terrain.URL, s.lat, s.lon, Reach.search(c)));
+                b = r.draw(420, color);
+            } catch (Exception e) { /* sem rede: ficam os círculos de chão plano */ }
+            final Reach done = r;
+            final android.graphics.Bitmap stain = b;
+            ui.post(() -> {
+                if (id != pick || job != reachJob || gone()) return;
+                if (done == null) {
+                    hills.setText("Sem internet para baixar o relevo: os círculos valem para terreno plano.");
+                    return;
+                }
+                overlay.setReach(done, stain);
+                strong.setText("Sinal forte, até dentro de casa: " + Coverage.text(done.strong) + " em média");
+                limit.setText("Limite, ao ar livre: " + Coverage.text(done.limit) + " em média, até "
+                    + Coverage.text(done.farthest).substring(1) + " no melhor lado");
+                long p = Math.round((done.ratio - 1) * 100);
+                hills.setText(p <= -5 ? "Os morros tiram cerca de " + -p + "% da área que ela cobriria em terreno plano."
+                    : p >= 5 ? "Por estar em lugar alto, cobre cerca de " + p + "% mais área do que em terreno plano."
+                    : "O relevo quase não muda o alcance aqui.");
+                map.getController().setZoom(Math.max(5, Math.min(17, fit(s.lat, Math.max(done.farthest, done.limit)))));
+                map.getController().setCenter(new GeoPoint(s.lat, s.lon));
+                map.invalidate();
+            });
+        });
     }
 
     /** Linha com a amostra do círculo; devolve o texto a preencher. */
@@ -721,7 +790,8 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
                 + "publicada a cada mês (cerca de 7 MB).\n\nUma antena licenciada pode estar desligada, e a mais "
                 + "próxima nem sempre é a que atende o seu aparelho. O alcance é uma estimativa de cálculo, não uma "
                 + "medição.\n\nAo buscar um endereço, o texto é enviado ao serviço de localização do Android (Google) ou, se ele "
-                + "não responder, ao OpenStreetMap.\n\nMapa: © colaboradores do OpenStreetMap. App independente, sem vínculo com a Anatel ou "
+                + "não responder, ao OpenStreetMap.\n\nMapa: © colaboradores do OpenStreetMap. Relevo: Terrain Tiles (Mapzen/AWS), com dados SRTM da NASA/USGS, "
+                + "GMTED2010 e ETOPO1. App independente, sem vínculo com a Anatel ou "
                 + "as operadoras.";
             ui.post(() -> {
                 if (!gone()) new MaterialAlertDialogBuilder(this).setTitle("Antenas Brasil " + BuildConfig.VERSION_NAME)
@@ -794,13 +864,16 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         io.execute(() -> {
             int area = Coverage.area(db.placesNear(lat, lon));
             List<Site> near = db.within(lat, lon, area);
-            List<List<Cell.Guess>> guesses = new ArrayList<>();
-            for (Cell c : cells) guesses.add(c.guess(near, area));
-            ui.post(() -> {
-                if (!live || id != pick || gone()) return;
-                renderCells(cells, guesses, first);
-                ui.removeCallbacks(tick);
-                ui.postDelayed(tick, 5000);
+            onRelief(() -> {
+                hills(near, lat, lon, area);
+                List<List<Cell.Guess>> guesses = new ArrayList<>();
+                for (Cell c : cells) guesses.add(c.guess(near, area));
+                ui.post(() -> {
+                    if (!live || id != pick || gone()) return;
+                    renderCells(cells, guesses, first);
+                    ui.removeCallbacks(tick);
+                    ui.postDelayed(tick, 5000);
+                });
             });
         });
     }
@@ -849,8 +922,8 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
             }
         }
         divider();
-        TextView note = label("Operadora, tecnologia, frequência e sinal são lidos do celular. A antena é deduzida pela distância"
-            + " e pela frequência, porque a Anatel não publica o código da célula. O celular nem sempre usa a mais próxima.",
+        TextView note = label("Operadora, tecnologia, frequência e sinal são lidos do celular. A antena é deduzida pela distância,"
+            + " pelo relevo e pela frequência, porque a Anatel não publica o código da célula. O celular nem sempre usa a mais próxima.",
             13, R.color.muted, false);
         note.setPadding(0, px(10), 0, 0);
         body.addView(note);
@@ -974,6 +1047,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         ui.removeCallbacksAndMessages(null);
         io.execute(() -> { if (db != null) db.close(); });
         io.shutdown();
+        relief.shutdownNow();
         super.onDestroy();
     }
 }

@@ -62,7 +62,7 @@ final class Signal {
             Signal x = by.get(name);
             if (x == null) by.put(name, x = new Signal(name, s.op));
             for (Coverage c : Coverage.of(s.bands, area)) {
-                double m = Coverage.MAX_LOSS - Coverage.loss(c.mhz, area, s.distance);
+                double m = Coverage.MAX_LOSS - Coverage.loss(c.mhz, area, s.distance, s.relief);
                 Double old = x.margin.get(c.gen);
                 if (old == null || m > old) {
                     x.margin.put(c.gen, m);

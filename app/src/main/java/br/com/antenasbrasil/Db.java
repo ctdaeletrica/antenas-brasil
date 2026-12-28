@@ -118,9 +118,6 @@ final class Db {
         return new ArrayList<>(hit.subList(0, Math.min(limit, hit.size())));
     }
 
-    /** Sinal provável de cada operadora no ponto. */
-    List<Signal> signalAt(double lat, double lon, int area) { return Signal.at(within(lat, lon, area), area); }
-
     /** Antenas que, naquele tipo de área, podem alcançar o ponto. */
     List<Site> within(double lat, double lon, int area) {
         double km = Signal.radiusKm(area), dy = km / 110.5, dx = dy / Math.cos(Math.toRadians(lat));

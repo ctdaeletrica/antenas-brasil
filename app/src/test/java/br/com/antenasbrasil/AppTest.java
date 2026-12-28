@@ -111,6 +111,69 @@ public class AppTest {
         d.close();
     }
 
+    @Test public void relevo() {
+        Site s = new Site();
+        s.lat = -20; s.lon = -50;
+        Coverage c = Coverage.of("4G: 700 MHz", 2).get(0);
+        // Terreno plano, em qualquer altitude, tem de dar o mesmo que o círculo.
+        for (double h : new double[]{0, 900}) {
+            Reach flat = new Reach(s, c, 2, (a, b) -> h);
+            assertEquals(1, flat.ratio, .04);
+            assertEquals(c.strong, flat.strong, c.strong * .04);
+        }
+        // Serra de 300 m a leste, 5 km adiante: sombra atrás dela, nada muda a oeste.
+        double wall = -50 + 5000 / (111320 * Math.cos(Math.toRadians(20)));
+        Reach r = new Reach(s, c, 2, (a, b) -> Math.abs(b - wall) < .004 ? 300 : 0);
+        assertTrue(r.ratio > .5 && r.ratio < .95);
+        double at = 9000 / r.radius * 110;
+        assertTrue(r.margin(60, at) < 0);
+        assertTrue(r.margin(180, at) > 0);
+        // Torre no alto de um morro alcança mais.
+        Reach top = new Reach(s, c, 2, (a, b) -> Math.max(0, 200 - 4 * Math.hypot(a + 20, b + 50) * 11000));
+        assertTrue(top.ratio > 1.2);
+        // Frequência alta sofre mais com o obstáculo.
+        double[] e = {0, 0, 0, 80, 0, 0, 0};
+        Relief k = Relief.path(e, 6, 500, 10, 5);
+        assertTrue(k.shadow(3500) > k.shadow(700) && k.shadow(700) > 10);
+    }
+
+    @Test public void relevoReal() throws Exception {
+        android.content.Context c = RuntimeEnvironment.getApplication();
+        Db d = new Db(c);
+        double[][] p = {{-20.4697, -54.6201}, {-22.5050, -43.1786}, {-22.9519, -43.2105}, {-20.20, -54.60}, {-22.41, -42.98}, {-15.79, -47.88}};
+        String[] n = {"Campo Grande", "Petropolis", "Corcovado", "Jaraguari", "Teresopolis", "Brasilia"};
+        for (int i = 0; i < p.length; i++) {
+            Site s = d.nearest(p[i][0], p[i][1], 1, ALL, "4G").get(0);
+            int area = Coverage.area(d.placesNear(s.lat, s.lon));
+            for (Coverage v : Coverage.of(s.bands, area)) {
+                if (!v.gen.equals("4G")) continue;
+                Terrain t;
+                try { t = Terrain.load(c, Terrain.URL, s.lat, s.lon, Reach.search(v)); }
+                catch (Exception e) { org.junit.Assume.assumeNoException("sem rede", e); return; }
+                long t0 = System.nanoTime();
+                Reach r = new Reach(s, v, area, t);
+                r.draw(420, 0xFF6A1B9A);
+                System.out.println("relevo " + n[i] + " alt " + Math.round(t.at(s.lat, s.lon)) + " " + v.mhz + " " + Coverage.AREA[area] + " plano "
+                    + Coverage.text(v.strong) + "/" + Coverage.text(v.limit) + " real " + Coverage.text(r.strong) + "/" + Coverage.text(r.limit)
+                    + " max " + Coverage.text(r.farthest) + " razao " + Math.round(r.ratio * 100) + "% " + (System.nanoTime() - t0) / 1000000 + "ms");
+            }
+            int here = Coverage.area(d.placesNear(p[i][0], p[i][1]));
+            List<Site> near = d.within(p[i][0], p[i][1], here);
+            String flat = notas(Signal.at(near, here));
+            long t0 = System.nanoTime();
+            Terrain.load(c, Terrain.URL, p[i][0], p[i][1], Signal.radiusKm(here) * 1000).apply(near, p[i][0], p[i][1], here);
+            System.out.println("relevo   sinal plano:" + flat + " | com relevo:" + notas(Signal.at(near, here)) + " " + near.size()
+                + " antenas " + (System.nanoTime() - t0) / 1000000 + "ms");
+        }
+        d.close();
+    }
+
+    static String notas(List<Signal> l) {
+        StringBuilder b = new StringBuilder();
+        for (Signal s : l) b.append(' ').append(s.operator).append('=').append(Signal.SHORT[s.level()]).append(Math.round(s.best()));
+        return b.toString();
+    }
+
     @Test public void azimute() {
         Site s = new Site();
         s.lat = -20; s.lon = -53;
@@ -203,21 +266,21 @@ public class AppTest {
         double[][] p = {{-20.4697, -54.6201}, {-20.20, -54.60}, {-18.40, -56.80}, {-5.5, -67.5}};
         for (double[] x : p) {
             int area = Coverage.area(d.placesNear(x[0], x[1]));
-            List<Signal> r = d.signalAt(x[0], x[1], area);
+            List<Signal> r = Signal.at(d.within(x[0], x[1], area), area);
             System.out.println("sinal " + x[0] + "," + x[1] + " " + Coverage.AREA[area] + ": " + Signal.summary(r));
             for (Signal s : r) System.out.println("sinal    " + s.operator + " " + Signal.LONG[s.level()] + " [" + s.detail() + "] "
                 + (s.site() == null ? "-" : Geo.distance(s.site().distance)));
         }
-        List<Signal> city = d.signalAt(-20.4697, -54.6201, Coverage.URBAN);
+        List<Signal> city = Signal.at(d.within(-20.4697, -54.6201, 0), 0);
         for (int i = 0; i < 3; i++) assertEquals(Signal.STRONG, city.get(i).level());
-        List<Signal> none = d.signalAt(-5.5, -67.5, Coverage.RURAL);
+        List<Signal> none = Signal.at(d.within(-5.5, -67.5, 2), 2);
         assertEquals(3, none.size());
         for (Signal s : none) assertEquals(Signal.NONE, s.level());
         d.close();
         // A nota tem de concordar com os círculos do mapa.
         for (int a = 0; a < 3; a++) for (int f : new int[]{700, 1800, 3500}) {
-            assertEquals(140, Coverage.loss(f, a, Coverage.meters(f, a, 140)), .001);
-            assertEquals(125, Coverage.loss(f, a, Coverage.meters(f, a, 125)), .001);
+            assertEquals(140, Coverage.loss(f, a, Coverage.meters(f, a, 140), Relief.FLAT), .001);
+            assertEquals(125, Coverage.loss(f, a, Coverage.meters(f, a, 125), Relief.FLAT), .001);
         }
     }
 
@@ -329,6 +392,13 @@ public class AppTest {
         a.getOnBackPressedDispatcher().onBackPressed();
         settle();
         shot(root, p + "b-inicio");
+        d = new Db(a);
+        det.invoke(a, d.nearest(-22.5050, -43.1786, 1, ALL, "4G").get(0));
+        d.close();
+        for (int i = 0; i < 3; i++) settle();
+        ((com.google.android.material.chip.Chip) ((ViewGroup) body(a).getChildAt(1)).getChildAt(1)).setChecked(true);
+        for (int i = 0; i < 3; i++) settle();
+        shot(root, p + "c-relevo");
     }
 
     @Test public void telas() throws Exception { percorrer("claro-"); }

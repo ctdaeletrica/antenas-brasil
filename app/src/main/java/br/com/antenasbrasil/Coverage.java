@@ -4,14 +4,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Alcance estimado por Okumura-Hata / COST-231, com torre de 30 m e celular a 1,5 m.
+ * Alcance estimado por Okumura-Hata / COST-231, com torre de 30 m e celular a 1,5 m, em chão plano;
+ * o relevo entra por Relief.
  * A Anatel não publica altura, potência nem azimute no arquivo aberto, então é só ordem de grandeza.
  */
 final class Coverage {
     static final int URBAN = 0, SUBURBAN = 1, RURAL = 2;
     static final String[] AREA = {"área urbana densa", "área urbana aberta", "área rural"};
     static final double MAX_LOSS = 140, INDOOR = 15;
-    private static final double TOWER = 30;
 
     final String gen;
     final int mhz;
@@ -29,18 +29,18 @@ final class Coverage {
     }
 
     static double meters(int mhz, int area, double loss) {
-        return 1000 * Math.pow(10, (loss - at1km(mhz, area)) / slope());
+        return 1000 * Math.pow(10, (loss - at1km(mhz, area, Relief.TOWER)) / slope(Relief.TOWER));
     }
 
     /** Perda em dB à distância dada; o inverso de meters(). */
-    static double loss(int mhz, int area, double meters) {
-        return at1km(mhz, area) + slope() * Math.log10(Math.max(30, meters) / 1000);
+    static double loss(int mhz, int area, double meters, Relief r) {
+        return at1km(mhz, area, r.hb) + slope(r.hb) * Math.log10(Math.max(30, meters) / 1000) + r.shadow(mhz);
     }
 
-    private static double slope() { return 44.9 - 6.55 * Math.log10(TOWER); }
+    private static double slope(double hb) { return 44.9 - 6.55 * Math.log10(hb); }
 
-    private static double at1km(int mhz, int area) {
-        double lf = Math.log10(mhz), lh = Math.log10(TOWER);
+    private static double at1km(int mhz, int area, double hb) {
+        double lf = Math.log10(mhz), lh = Math.log10(hb);
         double at1km = (mhz <= 1500 ? 69.55 + 26.16 * lf : 46.3 + 33.9 * lf) - 13.82 * lh;
         if (area == SUBURBAN) at1km -= 2 * Math.pow(Math.log10(mhz / 28.0), 2) + 5.4;
         if (area == RURAL) at1km -= 4.78 * lf * lf - 18.33 * lf + 40.94;
