@@ -53,7 +53,8 @@
                 <TextView android:id="@+id/status" android:layout_width="wrap_content" android:layout_height="wrap_content"
                     android:layout_gravity="center_horizontal" android:background="@drawable/pill"
                     android:paddingHorizontal="14dp" android:paddingVertical="6dp" android:textSize="13sp"
-                    android:textColor="@color/text" android:text="Abrindo a base de antenas…" android:layout_marginTop="2dp"/>
+                    android:textColor="@color/text" android:text="Abrindo a base de antenas…" android:layout_marginTop="2dp"
+                    android:gravity="center" android:maxWidth="230dp"/>
                 <com.google.android.material.floatingactionbutton.FloatingActionButton android:id="@+id/layer"
                     android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="end"
                     android:layout_marginTop="2dp" android:src="@drawable/ic_layers" app:fabCustomSize="48dp"

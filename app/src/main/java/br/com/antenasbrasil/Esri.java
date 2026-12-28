@@ -6,6 +6,7 @@ import org.osmdroid.util.MapTileIndex;
 /** Imagem de satélite da Esri e as camadas transparentes de ruas e nomes que vão por cima dela. */
 final class Esri extends OnlineTileSourceBase {
     static final String CREDIT = "Imagens: Esri, Vantor, Earthstar Geographics";
+    static final String PHOTOS = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/";
     static final Esri IMAGERY = new Esri("esri-satelite", "World_Imagery", ".jpg");
     static final Esri ROADS = new Esri("esri-ruas", "Reference/World_Transportation", ".png");
     static final Esri NAMES = new Esri("esri-nomes", "Reference/World_Boundaries_and_Places", ".png");

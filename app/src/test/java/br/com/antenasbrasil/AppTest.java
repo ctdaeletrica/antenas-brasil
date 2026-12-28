@@ -174,6 +174,23 @@ public class AppTest {
         return b.toString();
     }
 
+    @Test public void satelite() throws Exception {
+        assertEquals(18, Sharp.level(17, 512));
+        assertEquals(18, Sharp.level(17, 704));
+        assertEquals(17, Sharp.level(17, 256));
+        assertEquals(19, Sharp.level(19, 768));
+        // Um 404 é "não existe", outros erros são falha passageira.
+        okhttp3.mockwebserver.MockWebServer h = new okhttp3.mockwebserver.MockWebServer();
+        h.enqueue(new okhttp3.mockwebserver.MockResponse().setResponseCode(404));
+        h.enqueue(new okhttp3.mockwebserver.MockResponse().setResponseCode(500));
+        h.start();
+        String u = h.url("/x").toString();
+        assertThrows(java.io.FileNotFoundException.class, () -> Updater.get(u));
+        java.io.IOException e = assertThrows(java.io.IOException.class, () -> Updater.get(u));
+        assertFalse(e instanceof java.io.FileNotFoundException);
+        h.shutdown();
+    }
+
     @Test public void azimute() {
         Site s = new Site();
         s.lat = -20; s.lon = -53;
@@ -391,13 +408,23 @@ public class AppTest {
         mp.getController().setZoom(17.0);
         for (int i = 0; i < 4; i++) { shot(root, p + "6b-satelite"); settle(); }
         assertEquals("esri-satelite", mp.getTileProvider().getTileSource().name());
-        assertEquals(layers + 2, mp.getOverlays().size());
-        assertTrue(mp.getOverlays().get(layers + 1) instanceof SiteOverlay);
+        assertEquals(layers + 3, mp.getOverlays().size());
+        assertTrue(mp.getOverlays().get(layers + 2) instanceof SiteOverlay);
         assertEquals(View.VISIBLE, pin.getVisibility());
         shot(root, p + "6b-satelite");
         mp.getController().setCenter(new org.osmdroid.util.GeoPoint(-20.4640, -54.6165));
         for (int i = 0; i < 4; i++) { shot(root, p + "6c-satelite"); settle(); }
         shot(root, p + "6c-satelite");
+        // Zona rural só tem foto até o nível 17: bem de perto o app avisa.
+        mp.getController().setCenter(new org.osmdroid.util.GeoPoint(-20.1386, -54.3996));
+        mp.getController().setZoom(18.8);
+        for (int i = 0; i < 5; i++) { shot(root, p + "6d-limite"); settle(); }
+        java.lang.reflect.Field sf = MainActivity.class.getDeclaredField("sharp");
+        sf.setAccessible(true);
+        System.out.println("limite " + ((Sharp) sf.get(a)).stretch() + " " + ((TextView) a.findViewById(R.id.status)).getText());
+        mp.getController().setZoom(16.0);
+        for (int i = 0; i < 2; i++) { shot(root, p + "6e-longe"); settle(); }
+        assertFalse(((TextView) a.findViewById(R.id.status)).getText().toString().contains("limite"));
         fundo(a, 0);
         assertEquals(layers, mp.getOverlays().size());
         assertEquals("Mapnik", mp.getTileProvider().getTileSource().name());

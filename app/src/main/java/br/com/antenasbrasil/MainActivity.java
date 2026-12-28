@@ -79,14 +79,15 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     private volatile Db db;
     private Location me;
     private boolean centerOnFix, listOnFix, connOnFix, updating, live, resumed, adjusting, night, satellite;
-    private final List<TilesOverlay> labels = new ArrayList<>();
+    private Sharp sharp;
+    private final List<org.osmdroid.views.overlay.Overlay> labels = new ArrayList<>();
     private final List<org.osmdroid.tileprovider.MapTileProviderBase> labelTiles = new ArrayList<>();
     /** Endereço de onde partiu o ajuste do pino; nulo quando o ponto foi escolhido direto no mapa. */
     private Places origin;
     private volatile int request;
     private int pick;
     private volatile int reachJob;
-    private String gen;
+    private String gen, count = "";
     private ArrayAdapter<String> rows;
     private final List<Runnable> choices = new ArrayList<>();
     private float dp;
@@ -143,7 +144,11 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         map.getOverlays().removeAll(labels);
         if (sat) {
             // Os provedores das camadas só nascem quando alguém liga o satélite.
-            if (labels.isEmpty()) for (Esri src : new Esri[]{Esri.ROADS, Esri.NAMES}) {
+            if (labels.isEmpty()) labels.add(sharp = new Sharp(getApplicationContext(), Esri.PHOTOS, () -> {
+                map.postInvalidate();
+                ui.post(this::hint);
+            }));
+            if (labels.size() == 1) for (Esri src : new Esri[]{Esri.ROADS, Esri.NAMES}) {
                 org.osmdroid.tileprovider.MapTileProviderBasic p = new org.osmdroid.tileprovider.MapTileProviderBasic(getApplicationContext(), src);
                 p.getTileRequestCompleteHandlers().add(map.getTileRequestCompleteHandler());
                 TilesOverlay o = new TilesOverlay(p, this);
@@ -155,6 +160,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
             map.getOverlays().addAll(0, labels);
         }
         overlay.setDark(night || sat);
+        if (status != null) hint();
         ((TextView) findViewById(R.id.credit)).setText(sat ? Esri.CREDIT : "© OpenStreetMap");
         com.google.android.material.floatingactionbutton.FloatingActionButton b = findViewById(R.id.layer);
         b.setBackgroundTintList(ColorStateList.valueOf(getColor(sat ? R.color.ink : R.color.surface)));
@@ -424,7 +430,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         findViewById(R.id.adjust).setVisibility(View.VISIBLE);
         ((TextView) findViewById(R.id.adjust_name)).setText(from == null ? "Aproxime com dois dedos para acertar a posição."
             : from.rough ? "Só achei a região, não a rua: " + from.name : from.name);
-        if (at != null) map.getController().setZoom(from != null && from.rough ? 14.0 : 17.5);
+        if (at != null) map.getController().setZoom(from != null && from.rough ? 14.0 : satellite ? 17.0 : 17.5);
         map.getController().setCenter(start);
         map.invalidate();
     }
@@ -622,11 +628,18 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
                 if (id != request) return;
                 overlay.setItems(list);
                 String what = tech == null ? "" : " " + tech;
-                status.setText(t == 0 ? "Nenhuma antena" + what + " nesta área" : t == 1 ? "1 antena" + what + " nesta área"
-                    : String.format(BR, "%,d antenas%s nesta área", t, what));
+                count = t == 0 ? "Nenhuma antena" + what + " nesta área" : t == 1 ? "1 antena" + what + " nesta área"
+                    : String.format(BR, "%,d antenas%s nesta área", t, what);
+                hint();
                 map.invalidate();
             });
         });
+    }
+
+    private void hint() {
+        if (gone() || count.isEmpty()) return;
+        String t = count + (satellite && sharp.stretch() > 3.2 ? "\nFoto no limite de detalhe, afaste um pouco" : "");
+        if (!t.contentEquals(status.getText())) status.setText(t);
     }
 
     private void tapped(List<Site> hit) {
@@ -1152,6 +1165,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         io.shutdown();
         relief.shutdownNow();
         for (org.osmdroid.tileprovider.MapTileProviderBase p : labelTiles) p.detach();
+        if (sharp != null) sharp.close();
         super.onDestroy();
     }
 }

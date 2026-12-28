@@ -93,6 +93,7 @@ final class Updater {
         h.setReadTimeout(30000);
         h.setRequestProperty("User-Agent", "AntenasBrasil/" + BuildConfig.VERSION_NAME);
         try {
+            if (h.getResponseCode() == 404) throw new java.io.FileNotFoundException(url);
             if (h.getResponseCode() != 200) throw new IOException("Servidor respondeu " + h.getResponseCode());
             return read(h.getInputStream());
         } finally { h.disconnect(); }
