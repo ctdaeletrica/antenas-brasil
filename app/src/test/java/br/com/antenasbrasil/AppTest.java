@@ -308,6 +308,12 @@ public class AppTest {
 
     static android.widget.LinearLayout body(MainActivity a) { return a.findViewById(R.id.body); }
 
+    static void fundo(MainActivity a, int item) {
+        a.findViewById(R.id.layer).performClick();
+        android.widget.PopupMenu m = org.robolectric.shadows.ShadowPopupMenu.getLatestPopupMenu();
+        Shadows.shadowOf(m).getOnMenuItemClickListener().onMenuItemClick(m.getMenu().getItem(item));
+    }
+
     void percorrer(String p) throws Exception {
         // Evita rede no teste: finge que a verificação semanal já ocorreu.
         RuntimeEnvironment.getApplication().getSharedPreferences("base", 0).edit()
@@ -347,10 +353,58 @@ public class AppTest {
         m.invoke(a, java.util.Collections.singletonList(
             new Places("Rua 14 de Julho, 1500, Centro, Campo Grande, MS", -20.4640, -54.6165, false)));
         settle();
+        MapView mp = a.findViewById(R.id.map);
+        View pin = a.findViewById(R.id.pin);
+        assertEquals(View.VISIBLE, pin.getVisibility());
+        assertEquals(View.GONE, a.findViewById(R.id.buttons).getVisibility());
+        // A ponta do pino tem de cair no centro do mapa, que é o ponto analisado.
+        assertEquals(mp.getHeight() / 2f, pin.getY() + pin.getHeight(), 2);
+        assertEquals(mp.getWidth() / 2f, pin.getX() + pin.getWidth() / 2f, 2);
+        assertEquals(-20.4640, mp.getMapCenter().getLatitude(), 1e-4);
+        shot(root, p + "5b-pino");
+        mp.scrollBy(150, -200);
+        settle();
+        double la = mp.getMapCenter().getLatitude(), lo = mp.getMapCenter().getLongitude();
+        assertTrue(la > -20.4640 && lo > -54.6165);
+        a.findViewById(R.id.adjust_ok).performClick();
+        settle();
         assertEquals("Sinal provável aqui", ((TextView) a.findViewById(R.id.title)).getText().toString());
+        String where = ((TextView) a.findViewById(R.id.subtitle)).getText().toString();
+        assertTrue(where, where.startsWith("Pino a ") && where.contains("Rua 14 de Julho"));
+        assertEquals(View.GONE, pin.getVisibility());
         shot(root, p + "6-sinal");
+        // "Mover o pino" volta exatamente ao ponto analisado; voltar cancela.
+        body(a).getChildAt(1).performClick();
+        settle();
+        assertEquals(la, mp.getMapCenter().getLatitude(), 1e-4);
+        assertEquals(lo, mp.getMapCenter().getLongitude(), 1e-4);
+        assertEquals(View.VISIBLE, pin.getVisibility());
+        a.getOnBackPressedDispatcher().onBackPressed();
+        settle();
+        assertEquals(View.GONE, pin.getVisibility());
+        assertEquals(View.VISIBLE, a.findViewById(R.id.buttons).getVisibility());
         m.invoke(a, java.util.Collections.singletonList(new Places("Zona rural de Jaraguari, MS", -20.20, -54.60, true)));
         settle();
+        // Satélite funciona com o pino em ajuste e volta ao mapa de ruas.
+        int layers = mp.getOverlays().size();
+        fundo(a, 1);
+        mp.getController().setZoom(17.0);
+        for (int i = 0; i < 4; i++) { shot(root, p + "6b-satelite"); settle(); }
+        assertEquals("esri-satelite", mp.getTileProvider().getTileSource().name());
+        assertEquals(layers + 2, mp.getOverlays().size());
+        assertTrue(mp.getOverlays().get(layers + 1) instanceof SiteOverlay);
+        assertEquals(View.VISIBLE, pin.getVisibility());
+        shot(root, p + "6b-satelite");
+        mp.getController().setCenter(new org.osmdroid.util.GeoPoint(-20.4640, -54.6165));
+        for (int i = 0; i < 4; i++) { shot(root, p + "6c-satelite"); settle(); }
+        shot(root, p + "6c-satelite");
+        fundo(a, 0);
+        assertEquals(layers, mp.getOverlays().size());
+        assertEquals("Mapnik", mp.getTileProvider().getTileSource().name());
+        mp.getController().setCenter(new org.osmdroid.util.GeoPoint(-20.20, -54.60));
+        a.findViewById(R.id.adjust_ok).performClick();
+        settle();
+        assertTrue(((TextView) a.findViewById(R.id.subtitle)).getText().toString().startsWith("Local aproximado"));
         shot(root, p + "7-rural");
         a.getOnBackPressedDispatcher().onBackPressed();
         ((ViewGroup) a.findViewById(R.id.chips)).getChildAt(0).performClick();

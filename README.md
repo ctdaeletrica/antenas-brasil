@@ -7,9 +7,10 @@ operadora, tecnologias, frequências, endereço e alcance estimado.
 
 ## O que faz
 - Mapa com filtro por operadora e por tecnologia (só 5G, por exemplo); os grupos mostram a proporção de cada uma
-- Busca por endereço, CEP ou ponto no mapa, com o sinal provável de cada operadora
+- Busca por endereço ou CEP, com pino para acertar o ponto no mapa, com o sinal provável de cada operadora
 - Busca por cidade e lista das 30 antenas mais próximas, com distância e azimute
 - "Minha antena": operadora, tecnologia, frequência e sinal medidos pelo celular, com a antena mais provável
+- Fundo de ruas ou de satélite
 - Alcance estimado por tecnologia, com a sombra dos morros desenhada no mapa
 - Funciona sem internet (menos o fundo do mapa, a busca de endereço e o relevo ainda não baixado) e tem modo escuro
 
@@ -51,4 +52,6 @@ A versão de distribuição usa `antenas.jks` e `keystore.properties`, que ficam
 
 ## Fontes
 Dados: Anatel, dados abertos, estações licenciadas do SMP (CC-BY). Mapa: © colaboradores do OpenStreetMap.
+Satélite: Esri, Vantor, Earthstar Geographics e comunidade GIS. O serviço é da Esri e segue os termos dela; antes de
+distribuir o app em loja ou com fim comercial, use uma conta ArcGIS própria.
 App independente, sem vínculo com a Anatel ou as operadoras.

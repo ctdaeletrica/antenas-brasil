@@ -6,6 +6,11 @@
     <org.osmdroid.views.MapView android:id="@+id/map" android:layout_width="match_parent"
         android:layout_height="match_parent"/>
 
+    <!-- A ponta do pino fica no centro exato do mapa. -->
+    <ImageView android:id="@+id/pin" android:layout_width="44dp" android:layout_height="56dp" android:layout_gravity="center"
+        android:translationY="-28dp" android:src="@drawable/pin" android:visibility="gone"
+        android:importantForAccessibility="no"/>
+
     <FrameLayout android:id="@+id/overlay" android:focusableInTouchMode="true" android:layout_width="match_parent" android:layout_height="match_parent">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
             <com.google.android.material.card.MaterialCardView android:layout_width="match_parent"
@@ -43,23 +48,37 @@
                     android:layout_height="wrap_content" app:singleLine="true" app:chipSpacingHorizontal="8dp"/>
             </HorizontalScrollView>
 
-            <TextView android:id="@+id/status" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal" android:background="@drawable/pill"
-                android:paddingHorizontal="14dp" android:paddingVertical="6dp" android:textSize="13sp"
-                android:textColor="@color/text" android:text="Abrindo a base de antenas…" android:layout_marginTop="2dp"/>
+            <FrameLayout android:id="@+id/info" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:clipToPadding="false" android:paddingHorizontal="16dp" android:paddingBottom="8dp">
+                <TextView android:id="@+id/status" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal" android:background="@drawable/pill"
+                    android:paddingHorizontal="14dp" android:paddingVertical="6dp" android:textSize="13sp"
+                    android:textColor="@color/text" android:text="Abrindo a base de antenas…" android:layout_marginTop="2dp"/>
+                <com.google.android.material.floatingactionbutton.FloatingActionButton android:id="@+id/layer"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="end"
+                    android:layout_marginTop="2dp" android:src="@drawable/ic_layers" app:fabCustomSize="48dp"
+                    app:maxImageSize="24dp" app:backgroundTint="@color/surface" app:tint="@color/ink"
+                    android:contentDescription="Mostrar imagem de satélite"/>
+            </FrameLayout>
         </LinearLayout>
 
         <TextView android:id="@+id/credit" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_gravity="bottom|start" android:layout_margin="8dp" android:background="@drawable/pill"
-            android:paddingHorizontal="10dp" android:paddingVertical="4dp" android:text="© OpenStreetMap"
+            android:paddingHorizontal="10dp" android:paddingVertical="4dp" android:text="© OpenStreetMap" android:maxWidth="170dp"
             android:textSize="11sp" android:textColor="@color/muted"/>
 
         <LinearLayout android:id="@+id/buttons" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_gravity="bottom|end" android:orientation="vertical" android:gravity="end" android:padding="16dp"
             android:clipToPadding="false">
-            <com.google.android.material.floatingactionbutton.FloatingActionButton android:id="@+id/locate"
-                android:layout_width="wrap_content" android:layout_height="wrap_content" android:src="@drawable/ic_locate"
-                android:contentDescription="Onde estou" app:backgroundTint="@color/surface" app:tint="@color/ink"/>
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:clipToPadding="false">
+                <com.google.android.material.floatingactionbutton.FloatingActionButton android:id="@+id/mark"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content" android:src="@drawable/ic_pin"
+                    android:layout_marginEnd="12dp" android:contentDescription="Escolher um ponto no mapa"
+                    app:backgroundTint="@color/surface" app:tint="@color/ink"/>
+                <com.google.android.material.floatingactionbutton.FloatingActionButton android:id="@+id/locate"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content" android:src="@drawable/ic_locate"
+                    android:contentDescription="Onde estou" app:backgroundTint="@color/surface" app:tint="@color/ink"/>
+            </LinearLayout>
             <com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton android:id="@+id/mine"
                 android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="12dp"
                 android:text="Minha antena" app:icon="@drawable/ic_phone" android:textColor="@color/ink"
@@ -69,6 +88,29 @@
                 android:text="Mais próximas" app:icon="@drawable/ic_tower" android:textColor="@color/on_ink"
                 app:iconTint="@color/on_ink" app:backgroundTint="@color/ink"/>
         </LinearLayout>
+
+        <com.google.android.material.card.MaterialCardView android:id="@+id/adjust" android:visibility="gone"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom"
+            android:layout_marginHorizontal="16dp" android:layout_marginBottom="44dp" android:clickable="true"
+            app:cardCornerRadius="24dp" app:cardElevation="6dp" app:strokeWidth="0dp" app:cardBackgroundColor="@color/surface">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical" android:padding="18dp">
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="Arraste o mapa até o pino ficar no lugar certo" android:textSize="17sp"
+                    android:textStyle="bold" android:textColor="@color/text"/>
+                <TextView android:id="@+id/adjust_name" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp" android:maxLines="3" android:ellipsize="end" android:textSize="14sp"
+                    android:textColor="@color/muted"/>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp">
+                    <com.google.android.material.button.MaterialButton android:id="@+id/adjust_cancel"
+                        style="@style/Widget.Material3.Button.TextButton" android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" android:text="Cancelar"/>
+                    <com.google.android.material.button.MaterialButton android:id="@+id/adjust_ok" android:layout_width="0dp"
+                        android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="8dp"
+                        android:text="Analisar aqui"/>
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
     </FrameLayout>
 
     <LinearLayout android:id="@+id/sheet" android:layout_width="match_parent" android:layout_height="wrap_content"

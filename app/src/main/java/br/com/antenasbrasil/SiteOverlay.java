@@ -25,7 +25,7 @@ final class SiteOverlay extends Overlay {
         text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float dp;
     private final int surface, ink;
-    private final boolean night;
+    private boolean night;
     private final Tap tap;
     private Collection<Site> items = Collections.emptyList();
     private Site selected;
@@ -53,6 +53,8 @@ final class SiteOverlay extends Overlay {
     }
 
     void setItems(Collection<Site> list) { items = list; }
+    /** Fundo escuro (modo noturno ou satélite) pede linhas claras. */
+    void setDark(boolean dark) { night = dark; }
     void setMe(GeoPoint p) { me = p; }
     /** Liga você às antenas candidatas; a primeira é a mais provável. */
     void setLinks(List<Site> l) { links = l; }

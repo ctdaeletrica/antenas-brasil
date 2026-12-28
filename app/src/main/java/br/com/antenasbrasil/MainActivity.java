@@ -78,7 +78,11 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     private OnBackPressedCallback back;
     private volatile Db db;
     private Location me;
-    private boolean centerOnFix, listOnFix, connOnFix, updating, live, resumed;
+    private boolean centerOnFix, listOnFix, connOnFix, updating, live, resumed, adjusting, night, satellite;
+    private final List<TilesOverlay> labels = new ArrayList<>();
+    private final List<org.osmdroid.tileprovider.MapTileProviderBase> labelTiles = new ArrayList<>();
+    /** Endereço de onde partiu o ajuste do pino; nulo quando o ponto foi escolhido direto no mapa. */
+    private Places origin;
     private volatile int request;
     private int pick;
     private volatile int reachJob;
@@ -93,7 +97,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         Arrays.fill(on, true);
         org.osmdroid.config.Configuration.getInstance().load(this, getSharedPreferences("osmdroid", 0));
         org.osmdroid.config.Configuration.getInstance().setUserAgentValue(getPackageName());
-        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+        night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
             == Configuration.UI_MODE_NIGHT_YES;
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightStatusBars(!night);
@@ -105,7 +109,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
             findViewById(R.id.scroll).setPadding(0, 0, 0, i.bottom);
             return w;
         });
-        setupMap(night);
+        setupMap();
         setupSheet();
         setupSearch();
         chips();
@@ -113,7 +117,11 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         findViewById(R.id.locate).setOnClickListener(v -> locate(false));
         findViewById(R.id.near).setOnClickListener(v -> locate(true));
         findViewById(R.id.mine).setOnClickListener(v -> connection());
-        findViewById(R.id.credit).setOnClickListener(v -> open("https://www.openstreetmap.org/copyright"));
+        findViewById(R.id.mark).setOnClickListener(v -> adjust(null, null));
+        findViewById(R.id.adjust_cancel).setOnClickListener(v -> endAdjust());
+        findViewById(R.id.adjust_ok).setOnClickListener(v -> confirmPin());
+        findViewById(R.id.credit).setOnClickListener(v -> open(satellite
+            ? "https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9" : "https://www.openstreetmap.org/copyright"));
         openDb(null);
         Updater.schedule(getApplicationContext());
         if (Updater.due(this)) update(false);
@@ -123,26 +131,68 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     private boolean gone() { return isFinishing() || isDestroyed(); }
     private void say(String t) { if (!gone()) Snackbar.make(findViewById(R.id.overlay), t, Snackbar.LENGTH_LONG).show(); }
 
-    private void setupMap(boolean night) {
+    /** Troca o fundo entre mapa de ruas e satélite; a escolha fica salva. */
+    private void background(boolean sat) {
+        satellite = sat;
+        TilesOverlay tiles = map.getOverlayManager().getTilesOverlay();
+        map.setTileSource(sat ? Esri.IMAGERY : TileSourceFactory.MAPNIK);
+        int empty = sat ? 0xFF2B3A33 : getColor(R.color.map_bg);
+        tiles.setLoadingBackgroundColor(empty);
+        tiles.setLoadingLineColor(empty);
+        tiles.setColorFilter(night && !sat ? TilesOverlay.INVERT_COLORS : null);
+        map.getOverlays().removeAll(labels);
+        if (sat) {
+            // Os provedores das camadas só nascem quando alguém liga o satélite.
+            if (labels.isEmpty()) for (Esri src : new Esri[]{Esri.ROADS, Esri.NAMES}) {
+                org.osmdroid.tileprovider.MapTileProviderBasic p = new org.osmdroid.tileprovider.MapTileProviderBasic(getApplicationContext(), src);
+                p.getTileRequestCompleteHandlers().add(map.getTileRequestCompleteHandler());
+                TilesOverlay o = new TilesOverlay(p, this);
+                o.setLoadingBackgroundColor(Color.TRANSPARENT);
+                o.setLoadingLineColor(Color.TRANSPARENT);
+                labelTiles.add(p);
+                labels.add(o);
+            }
+            map.getOverlays().addAll(0, labels);
+        }
+        overlay.setDark(night || sat);
+        ((TextView) findViewById(R.id.credit)).setText(sat ? Esri.CREDIT : "© OpenStreetMap");
+        com.google.android.material.floatingactionbutton.FloatingActionButton b = findViewById(R.id.layer);
+        b.setBackgroundTintList(ColorStateList.valueOf(getColor(sat ? R.color.ink : R.color.surface)));
+        b.setImageTintList(ColorStateList.valueOf(getColor(sat ? R.color.on_ink : R.color.ink)));
+        b.setContentDescription("Tipo de mapa: " + (sat ? "satélite" : "ruas"));
+        map.invalidate();
+    }
+
+    private void setupMap() {
         map = findViewById(R.id.map);
-        map.setTileSource(TileSourceFactory.MAPNIK);
         map.setMultiTouchControls(true);
         map.setTilesScaledToDpi(true);
         map.setMinZoomLevel(3.5);
         map.setMaxZoomLevel(19.0);
         map.getZoomController().setVisibility(CustomZoomButtonsController.Visibility.NEVER);
-        TilesOverlay tiles = map.getOverlayManager().getTilesOverlay();
-        tiles.setLoadingBackgroundColor(getColor(R.color.map_bg));
-        tiles.setLoadingLineColor(getColor(R.color.map_bg));
-        if (night) tiles.setColorFilter(TilesOverlay.INVERT_COLORS);
         map.getController().setZoom(3.9);
         map.getController().setCenter(new GeoPoint(-14.5, -53.0));
         overlay = new SiteOverlay(dp, Color.WHITE, 0xFF14262E, night, this::tapped);
         overlay.setHold((lat, lon) -> {
             endSearch();
+            if (adjusting) return;
+            origin = null;
             signal(lat, lon, "Ponto marcado no mapa");
         });
         map.getOverlays().add(overlay);
+        background(getSharedPreferences("tela", 0).getBoolean("satelite", false));
+        findViewById(R.id.layer).setOnClickListener(v -> {
+            android.widget.PopupMenu m = new android.widget.PopupMenu(this, v);
+            String[] names = {"Mapa de ruas", "Satélite"};
+            for (int i = 0; i < 2; i++)
+                m.getMenu().add(0, i, i, names[i]).setCheckable(true).setChecked(satellite == (i == 1));
+            m.setOnMenuItemClickListener(it -> {
+                background(it.getItemId() == 1);
+                getSharedPreferences("tela", 0).edit().putBoolean("satelite", satellite).apply();
+                return true;
+            });
+            m.show();
+        });
         map.addMapListener(new MapListener() {
             @Override public boolean onScroll(ScrollEvent e) { schedule(); return false; }
             @Override public boolean onZoom(ZoomEvent e) { schedule(); return false; }
@@ -160,6 +210,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         back = new OnBackPressedCallback(false) {
             @Override public void handleOnBackPressed() {
                 if (findViewById(R.id.results).getVisibility() == View.VISIBLE) endSearch();
+                else if (adjusting) endAdjust();
                 else closeSheet();
             }
         };
@@ -183,8 +234,8 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         pick++;
         overlay.select(null, null);
         map.setMapCenterOffset(0, 0);
-        findViewById(R.id.buttons).setVisibility(View.VISIBLE);
-        back.setEnabled(false);
+        findViewById(R.id.buttons).setVisibility(adjusting ? View.GONE : View.VISIBLE);
+        back.setEnabled(adjusting);
         map.invalidate();
     }
 
@@ -281,8 +332,8 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
                 boolean show = q.trim().length() >= 2 && db != null;
                 findViewById(R.id.results).setVisibility(show ? View.VISIBLE : View.GONE);
                 findViewById(R.id.filters).setVisibility(show ? View.GONE : View.VISIBLE);
-                status.setVisibility(show ? View.GONE : View.VISIBLE);
-                back.setEnabled(show || sheet.getState() != BottomSheetBehavior.STATE_HIDDEN);
+                findViewById(R.id.info).setVisibility(show ? View.GONE : View.VISIBLE);
+                back.setEnabled(show || adjusting || sheet.getState() != BottomSheetBehavior.STATE_HIDDEN);
                 if (!show) return;
                 io.execute(() -> {
                     List<Site> r = db.cities(q);
@@ -357,7 +408,49 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
 
     private void pick(Places p) {
         endSearch();
-        signal(p.lat, p.lon, p.rough ? "Local aproximado: " + p.name : p.name);
+        adjust(new GeoPoint(p.lat, p.lon), p);
+    }
+
+    /** Pino fixo no centro e o mapa se move embaixo dele. at nulo começa de onde o mapa está. */
+    private void adjust(GeoPoint at, Places from) {
+        if (db == null) return;
+        GeoPoint start = at != null ? at : new GeoPoint(map.getMapCenter().getLatitude(), map.getMapCenter().getLongitude());
+        centerOnFix = listOnFix = connOnFix = false;
+        adjusting = true;
+        origin = from;
+        closeSheet();
+        overlay.setPin(null);
+        findViewById(R.id.pin).setVisibility(View.VISIBLE);
+        findViewById(R.id.adjust).setVisibility(View.VISIBLE);
+        ((TextView) findViewById(R.id.adjust_name)).setText(from == null ? "Aproxime com dois dedos para acertar a posição."
+            : from.rough ? "Só achei a região, não a rua: " + from.name : from.name);
+        if (at != null) map.getController().setZoom(from != null && from.rough ? 14.0 : 17.5);
+        map.getController().setCenter(start);
+        map.invalidate();
+    }
+
+    private void endAdjust() {
+        adjusting = false;
+        findViewById(R.id.pin).setVisibility(View.GONE);
+        findViewById(R.id.adjust).setVisibility(View.GONE);
+        sheetClosed();
+    }
+
+    private void confirmPin() {
+        double lat = map.getMapCenter().getLatitude(), lon = map.getMapCenter().getLongitude();
+        endSearch();
+        endAdjust();
+        String name = "Ponto marcado no mapa";
+        if (origin != null) {
+            Site s = new Site();
+            s.lat = origin.lat;
+            s.lon = origin.lon;
+            Geo.fill(s, lat, lon);
+            if (s.distance < 20) name = (origin.rough ? "Local aproximado: " : "") + origin.name;
+            else if (s.distance < 5000) name = "Pino a " + Geo.distance(s.distance) + " de " + origin.name;
+            else origin = null;
+        }
+        signal(lat, lon, name);
     }
 
     /** Diz se cada operadora deve pegar no ponto. */
@@ -403,6 +496,13 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         TextView sum = label(Signal.summary(list), 16, R.color.text, true);
         sum.setPadding(0, 0, 0, px(8));
         body.addView(sum);
+        MaterialButton move = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        move.setText("Mover o pino");
+        move.setIconResource(R.drawable.ic_pin);
+        move.setOnClickListener(v -> adjust(at, origin));
+        LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(-2, -2);
+        ml.bottomMargin = px(8);
+        body.addView(move, ml);
         for (Signal s : list) {
             divider();
             Site from = s.site();
@@ -446,6 +546,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         endSearch();
         closeSheet();
         overlay.setPin(null);
+        origin = null;
         map.getController().setZoom(13.0);
         map.getController().setCenter(new GeoPoint(city.lat, city.lon));
     }
@@ -530,6 +631,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
 
     private void tapped(List<Site> hit) {
         endSearch();
+        if (adjusting) return;
         if (hit.isEmpty()) { closeSheet(); return; }
         List<Site> single = new ArrayList<>();
         for (Site s : hit) if (s.station != null) single.add(s);
@@ -790,7 +892,8 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
                 + "publicada a cada mês (cerca de 7 MB).\n\nUma antena licenciada pode estar desligada, e a mais "
                 + "próxima nem sempre é a que atende o seu aparelho. O alcance é uma estimativa de cálculo, não uma "
                 + "medição.\n\nAo buscar um endereço, o texto é enviado ao serviço de localização do Android (Google) ou, se ele "
-                + "não responder, ao OpenStreetMap.\n\nMapa: © colaboradores do OpenStreetMap. Relevo: Terrain Tiles (Mapzen/AWS), com dados SRTM da NASA/USGS, "
+                + "não responder, ao OpenStreetMap.\n\nMapa: © colaboradores do OpenStreetMap. Satélite: Esri, Vantor, Earthstar Geographics e "
+                + "comunidade GIS; a imagem pode ter alguns anos. Relevo: Terrain Tiles (Mapzen/AWS), com dados SRTM da NASA/USGS, "
                 + "GMTED2010 e ETOPO1. App independente, sem vínculo com a Anatel ou "
                 + "as operadoras.";
             ui.post(() -> {
@@ -1048,6 +1151,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         io.execute(() -> { if (db != null) db.close(); });
         io.shutdown();
         relief.shutdownNow();
+        for (org.osmdroid.tileprovider.MapTileProviderBase p : labelTiles) p.detach();
         super.onDestroy();
     }
 }
