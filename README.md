@@ -1,1 +1,37 @@
-# antenas-brasil
+# Antenas Brasil
+
+App Android (7.0 ou mais novo) que mostra as cerca de 114 mil antenas de celular licenciadas no Brasil:
+operadora, tecnologias, frequências, endereço e alcance estimado.
+
+**Baixar:** [apk/AntenasBrasil.apk](apk/AntenasBrasil.apk)
+
+## O que faz
+- Mapa com filtro por operadora; os grupos mostram a proporção de cada uma
+- Busca por cidade e lista das 30 antenas mais próximas, com distância e azimute
+- Alcance estimado por tecnologia, desenhado no mapa
+- Funciona sem internet (menos o fundo do mapa) e tem modo escuro
+
+## Atualização automática
+1. Todo dia 3, `.github/workflows/atualizar-dados.yml` baixa o arquivo da Anatel, gera a base,
+   publica em *Releases* e atualiza `dados.json`.
+2. O app consulta `dados.json` uma vez por semana e, se houver base nova, baixa cerca de 7 MB,
+   confere o SHA-256 e troca a base.
+
+O repositório precisa ser público para o app conseguir baixar. Para atualizar na hora: aba *Actions*,
+*Atualizar dados da Anatel*, *Run workflow*.
+
+## Alcance estimado
+Okumura-Hata até 1500 MHz e COST-231 acima, com torre de 30 m, celular a 1,5 m e perda máxima de 140 dB
+ao ar livre (125 dB para sinal forte). O tipo de área vem da quantidade de locais com antena em 2 km.
+COST-231 foi validado até 2 GHz: nas faixas de 2300 MHz para cima, inclusive o 5G, a incerteza é maior.
+A Anatel não publica altura, potência nem azimute nesse arquivo, então **não é medição de cobertura**.
+
+## Compilar
+```
+gradle testDebugUnitTest assembleDebug
+```
+A versão de distribuição usa `antenas.jks` e `keystore.properties`, que ficam fora do repositório.
+
+## Fontes
+Dados: Anatel, dados abertos, estações licenciadas do SMP (CC-BY). Mapa: © colaboradores do OpenStreetMap.
+App independente, sem vínculo com a Anatel ou as operadoras.

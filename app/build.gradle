@@ -1,0 +1,38 @@
+plugins { id 'com.android.application' }
+def ks = new Properties()
+def ksFile = rootProject.file('keystore.properties')
+if (ksFile.exists()) ksFile.withInputStream { ks.load(it) }
+android {
+    namespace 'br.com.antenasbrasil'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'br.com.antenasbrasil'
+        minSdk 24
+        targetSdk 34
+        versionCode 2
+        versionName '1.1'
+        buildConfigField 'String', 'DATA_URL', "\"https://raw.githubusercontent.com/${project.property('repositorio')}/main/dados.json\""
+    }
+    buildFeatures { buildConfig true }
+    signingConfigs {
+        release {
+            storeFile rootProject.file('antenas.jks')
+            storePassword ks['senha']
+            keyAlias 'antenas'
+            keyPassword ks['senha']
+        }
+    }
+    buildTypes { release { signingConfig signingConfigs.release } }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    testOptions { unitTests { includeAndroidResources = true; all { systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2'; systemProperty 'robolectric.dependency.repo.id', 'mirror'; maxHeapSize = '2g' } } }
+}
+dependencies {
+    implementation 'com.google.android.material:material:1.12.0'
+    implementation 'org.osmdroid:osmdroid-android:6.1.20'
+    testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}

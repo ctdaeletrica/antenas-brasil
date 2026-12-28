@@ -1,0 +1,11 @@
+<resources>
+    <color name="ink">#8CCFE8</color>
+    <color name="on_ink">#06303F</color>
+    <color name="surface">#142329</color>
+    <color name="soft">#22363E</color>
+    <color name="text">#E6EFF2</color>
+    <color name="muted">#A3B7BF</color>
+    <color name="line">#2F444D</color>
+    <!-- O filtro noturno inverte o mapa: isto aparece como #1B2B32. -->
+    <color name="map_bg">#E4D4CD</color>
+</resources>

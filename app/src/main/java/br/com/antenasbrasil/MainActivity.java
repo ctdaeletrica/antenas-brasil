@@ -1,0 +1,658 @@
+package br.com.antenasbrasil;
+
+import android.Manifest;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.ArrayAdapter;
+import android.widget.EditText;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
+import androidx.activity.OnBackPressedCallback;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import com.google.android.material.bottomsheet.BottomSheetBehavior;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.chip.Chip;
+import com.google.android.material.chip.ChipGroup;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.snackbar.Snackbar;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.osmdroid.events.MapListener;
+import org.osmdroid.events.ScrollEvent;
+import org.osmdroid.events.ZoomEvent;
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory;
+import org.osmdroid.util.BoundingBox;
+import org.osmdroid.util.GeoPoint;
+import org.osmdroid.util.TileSystem;
+import org.osmdroid.views.CustomZoomButtonsController;
+import org.osmdroid.views.MapView;
+import org.osmdroid.views.overlay.TilesOverlay;
+
+public class MainActivity extends AppCompatActivity implements LocationListener {
+    private static final Locale BR = new Locale("pt", "BR");
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final boolean[] on = new boolean[Ops.NAMES.length];
+    private final Runnable reload = this::load;
+    private MapView map;
+    private SiteOverlay overlay;
+    private TextView status;
+    private EditText search;
+    private LinearLayout body;
+    private BottomSheetBehavior<View> sheet;
+    private OnBackPressedCallback back;
+    private volatile Db db;
+    private Location me;
+    private boolean centerOnFix, listOnFix, updating;
+    private volatile int request;
+    private int pick;
+    private float dp;
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(null);
+        dp = getResources().getDisplayMetrics().density;
+        Arrays.fill(on, true);
+        org.osmdroid.config.Configuration.getInstance().load(this, getSharedPreferences("osmdroid", 0));
+        org.osmdroid.config.Configuration.getInstance().setUserAgentValue(getPackageName());
+        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES;
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightStatusBars(!night);
+        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightNavigationBars(!night);
+        setContentView(R.layout.main);
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.root), (v, w) -> {
+            Insets i = w.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            findViewById(R.id.overlay).setPadding(i.left, i.top, i.right, i.bottom);
+            findViewById(R.id.scroll).setPadding(0, 0, 0, i.bottom);
+            return w;
+        });
+        setupMap(night);
+        setupSheet();
+        setupSearch();
+        chips();
+        status = findViewById(R.id.status);
+        findViewById(R.id.locate).setOnClickListener(v -> locate(false));
+        findViewById(R.id.near).setOnClickListener(v -> locate(true));
+        findViewById(R.id.credit).setOnClickListener(v -> open("https://www.openstreetmap.org/copyright"));
+        openDb(null);
+        Updater.schedule(getApplicationContext());
+        if (Updater.due(this)) update(false);
+    }
+
+    private int px(int v) { return Math.round(v * dp); }
+    private boolean gone() { return isFinishing() || isDestroyed(); }
+    private void say(String t) { if (!gone()) Snackbar.make(findViewById(R.id.overlay), t, Snackbar.LENGTH_LONG).show(); }
+
+    private void setupMap(boolean night) {
+        map = findViewById(R.id.map);
+        map.setTileSource(TileSourceFactory.MAPNIK);
+        map.setMultiTouchControls(true);
+        map.setTilesScaledToDpi(true);
+        map.setMinZoomLevel(3.5);
+        map.setMaxZoomLevel(19.0);
+        map.getZoomController().setVisibility(CustomZoomButtonsController.Visibility.NEVER);
+        TilesOverlay tiles = map.getOverlayManager().getTilesOverlay();
+        tiles.setLoadingBackgroundColor(getColor(R.color.map_bg));
+        tiles.setLoadingLineColor(getColor(R.color.map_bg));
+        if (night) tiles.setColorFilter(TilesOverlay.INVERT_COLORS);
+        map.getController().setZoom(3.9);
+        map.getController().setCenter(new GeoPoint(-14.5, -53.0));
+        overlay = new SiteOverlay(dp, Color.WHITE, 0xFF14262E, night, this::tapped);
+        map.getOverlays().add(overlay);
+        map.addMapListener(new MapListener() {
+            @Override public boolean onScroll(ScrollEvent e) { schedule(); return false; }
+            @Override public boolean onZoom(ZoomEvent e) { schedule(); return false; }
+        });
+        map.addOnFirstLayoutListener((v, l, t, r, b) -> schedule());
+    }
+
+    private void setupSheet() {
+        body = findViewById(R.id.body);
+        View v = findViewById(R.id.sheet);
+        sheet = BottomSheetBehavior.from(v);
+        sheet.setPeekHeight(Math.round(getResources().getDisplayMetrics().heightPixels * .44f));
+        sheet.setMaxHeight(Math.round(getResources().getDisplayMetrics().heightPixels * .85f));
+        sheet.setState(BottomSheetBehavior.STATE_HIDDEN);
+        back = new OnBackPressedCallback(false) {
+            @Override public void handleOnBackPressed() {
+                if (findViewById(R.id.results).getVisibility() == View.VISIBLE) endSearch();
+                else closeSheet();
+            }
+        };
+        getOnBackPressedDispatcher().addCallback(this, back);
+        sheet.addBottomSheetCallback(new BottomSheetBehavior.BottomSheetCallback() {
+            @Override public void onStateChanged(View s, int st) {
+                if (st == BottomSheetBehavior.STATE_HIDDEN) sheetClosed();
+            }
+            @Override public void onSlide(View s, float o) {}
+        });
+        findViewById(R.id.close).setOnClickListener(x -> closeSheet());
+    }
+
+    private void closeSheet() {
+        sheet.setState(BottomSheetBehavior.STATE_HIDDEN);
+        sheetClosed();
+    }
+
+    private void sheetClosed() {
+        pick++;
+        overlay.select(null, null);
+        map.setMapCenterOffset(0, 0);
+        findViewById(R.id.buttons).setVisibility(View.VISIBLE);
+        back.setEnabled(false);
+        map.invalidate();
+    }
+
+    private void openSheet(String title, String subtitle, int op) {
+        TextView t = findViewById(R.id.title), s = findViewById(R.id.subtitle), b = findViewById(R.id.badge);
+        t.setText(title);
+        s.setText(subtitle);
+        s.setVisibility(subtitle.isEmpty() ? View.GONE : View.VISIBLE);
+        b.setVisibility(op < 0 ? View.GONE : View.VISIBLE);
+        if (op >= 0) badge(b, op);
+        body.removeAllViews();
+        findViewById(R.id.scroll).scrollTo(0, 0);
+        findViewById(R.id.buttons).setVisibility(View.GONE);
+        back.setEnabled(true);
+        sheet.setState(BottomSheetBehavior.STATE_COLLAPSED);
+    }
+
+    private static void badge(TextView b, int op) {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(Ops.COLORS[op]);
+        b.setBackground(g);
+        b.setText(Ops.SHORT[op]);
+    }
+
+    private void chips() {
+        ChipGroup g = findViewById(R.id.chips);
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        for (int i = 0; i < Ops.NAMES.length; i++) {
+            final int k = i;
+            Chip c = new Chip(this);
+            c.setText(Ops.NAMES[k]);
+            c.setCheckable(true);
+            c.setChecked(true);
+            c.setChipBackgroundColor(new ColorStateList(states, new int[]{Ops.COLORS[k], getColor(R.color.surface)}));
+            c.setTextColor(new ColorStateList(states, new int[]{Color.WHITE, getColor(R.color.muted)}));
+            c.setCheckedIconTint(ColorStateList.valueOf(Color.WHITE));
+            c.setChipStrokeWidth(dp);
+            c.setChipStrokeColor(new ColorStateList(states, new int[]{Ops.COLORS[k], getColor(R.color.line)}));
+            c.setChipCornerRadius(18 * dp);
+            c.setOnCheckedChangeListener((v, checked) -> { on[k] = checked; load(); });
+            g.addView(c);
+        }
+    }
+
+    private void setupSearch() {
+        search = findViewById(R.id.search);
+        ListView lv = findViewById(R.id.cities);
+        ImageButton action = findViewById(R.id.action);
+        List<Site> found = new ArrayList<>();
+        ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
+        lv.setAdapter(ad);
+        action.setOnClickListener(v -> { if (search.length() > 0) endSearch(); else about(); });
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                String q = s.toString();
+                action.setImageResource(q.isEmpty() ? R.drawable.ic_info : R.drawable.ic_close);
+                action.setContentDescription(q.isEmpty() ? "Sobre o app" : "Limpar busca");
+                boolean show = q.trim().length() >= 2 && db != null;
+                findViewById(R.id.results).setVisibility(show ? View.VISIBLE : View.GONE);
+                findViewById(R.id.filters).setVisibility(show ? View.GONE : View.VISIBLE);
+                status.setVisibility(show ? View.GONE : View.VISIBLE);
+                back.setEnabled(show || sheet.getState() != BottomSheetBehavior.STATE_HIDDEN);
+                if (!show) return;
+                io.execute(() -> {
+                    List<Site> r = db.cities(q);
+                    ui.post(() -> {
+                        if (!q.equals(search.getText().toString())) return;
+                        found.clear();
+                        found.addAll(r);
+                        ad.clear();
+                        for (Site x : r) ad.add(String.format(BR, "%s, %s  ·  %,d antenas", x.city, x.uf, x.count));
+                        if (r.isEmpty()) ad.add("Nenhuma cidade encontrada");
+                        lv.getLayoutParams().height = px(Math.min(294, 49 * ad.getCount()));
+                        lv.requestLayout();
+                    });
+                });
+            }
+        });
+        lv.setOnItemClickListener((p, v, i, l) -> { if (i < found.size()) go(found.get(i)); });
+        search.setOnEditorActionListener((v, a, e) -> { if (!found.isEmpty()) go(found.get(0)); return true; });
+    }
+
+    private void go(Site city) {
+        endSearch();
+        closeSheet();
+        map.getController().setZoom(13.0);
+        map.getController().setCenter(new GeoPoint(city.lat, city.lon));
+    }
+
+    private void endSearch() {
+        search.setText("");
+        search.clearFocus();
+        ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(search.getWindowToken(), 0);
+    }
+
+    private void openDb(String done) {
+        io.execute(() -> {
+            try {
+                Db old = db;
+                db = new Db(getApplicationContext());
+                if (old != null) old.close();
+                ui.post(() -> { load(); if (done != null) say(done); });
+            } catch (Exception e) {
+                ui.post(() -> status.setText("Erro ao abrir a base: " + e.getMessage()));
+            }
+        });
+    }
+
+    private void update(boolean asked) {
+        if (updating) return;
+        updating = true;
+        if (asked) say("Procurando dados novos…");
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            String msg = null;
+            boolean fresh = false;
+            try {
+                Updater.ensure(app);
+                fresh = Updater.update(app, BuildConfig.DATA_URL);
+                if (!fresh && asked) msg = "Você já tem os dados mais recentes.";
+            } catch (Exception e) {
+                if (asked) msg = "Não consegui atualizar agora. Tente mais tarde.";
+            }
+            final boolean f = fresh;
+            final String m = msg;
+            ui.post(() -> {
+                updating = false;
+                if (gone()) return;
+                if (f) openDb("Base de antenas atualizada.");
+                else if (m != null) say(m);
+            });
+        }).start();
+    }
+
+    private void schedule() {
+        ui.removeCallbacks(reload);
+        ui.postDelayed(reload, 180);
+    }
+
+    private void load() {
+        if (db == null || map.getWidth() == 0 || gone()) return;
+        final int id = ++request;
+        final double zoom = map.getZoomLevelDouble();
+        BoundingBox b = map.getBoundingBox();
+        double my = b.getLatitudeSpan() * .1, mx = b.getLongitudeSpan() * .1;
+        final double s = b.getLatSouth() - my, n = b.getLatNorth() + my,
+            w = b.getLonWest() - mx, e = b.getLonEast() + mx;
+        final double cell = b.getLongitudeSpan() / map.getWidth() * px(62);
+        final boolean[] sel = on.clone();
+        io.execute(() -> {
+            if (id != request) return;
+            Collection<Site> list = zoom >= 14.5 ? db.sites(s, n, w, e, sel) : db.clusters(s, n, w, e, cell, sel);
+            int total = 0;
+            for (Site x : list) total += x.count;
+            final int t = total;
+            ui.post(() -> {
+                if (id != request) return;
+                overlay.setItems(list);
+                status.setText(t == 0 ? "Nenhuma antena nesta área" : t == 1 ? "1 antena nesta área"
+                    : String.format(BR, "%,d antenas nesta área", t));
+                map.invalidate();
+            });
+        });
+    }
+
+    private void tapped(List<Site> hit) {
+        endSearch();
+        if (hit.isEmpty()) { closeSheet(); return; }
+        List<Site> single = new ArrayList<>();
+        for (Site s : hit) if (s.station != null) single.add(s);
+        if (single.isEmpty()) {
+            Site s = hit.get(0);
+            map.getController().animateTo(new GeoPoint(s.lat, s.lon),
+                Math.min(16, map.getZoomLevelDouble() + 2.5), 500L);
+        } else if (single.size() == 1) details(single.get(0));
+        else choose(single.size() + " antenas neste ponto", single);
+    }
+
+    private TextView label(String t, int sp, int color, boolean bold) {
+        TextView v = new TextView(this);
+        v.setText(t);
+        v.setTextSize(sp);
+        v.setTextColor(getColor(color));
+        if (bold) v.setTypeface(v.getTypeface(), android.graphics.Typeface.BOLD);
+        return v;
+    }
+
+    private void divider() {
+        View v = new View(this);
+        v.setBackgroundColor(getColor(R.color.line));
+        body.addView(v, new LinearLayout.LayoutParams(-1, Math.max(1, px(1))));
+    }
+
+    private void choose(String title, List<Site> list) {
+        overlay.select(null, null);
+        pick++;
+        openSheet(title, "Toque em uma para ver o alcance", -1);
+        TypedValue ripple = new TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true);
+        for (Site s : list) {
+            if (me != null) Geo.fill(s, me.getLatitude(), me.getLongitude());
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, px(12), 0, px(12));
+            row.setBackgroundResource(ripple.resourceId);
+            TextView b = label("", 16, R.color.on_ink, true);
+            b.setTextColor(Color.WHITE);
+            b.setGravity(Gravity.CENTER);
+            badge(b, s.op);
+            row.addView(b, new LinearLayout.LayoutParams(px(38), px(38)));
+            LinearLayout mid = new LinearLayout(this);
+            mid.setOrientation(LinearLayout.VERTICAL);
+            mid.addView(label(title(s), 16, R.color.text, true));
+            mid.addView(label(s.address.isEmpty() ? s.city : s.address, 13, R.color.muted, false));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+            lp.setMargins(px(14), 0, px(12), 0);
+            row.addView(mid, lp);
+            if (s.distance >= 0) {
+                TextView d = label(Geo.text(s).replace(" · ", "\n"), 13, R.color.text, false);
+                d.setGravity(Gravity.END);
+                row.addView(d);
+            }
+            row.setOnClickListener(v -> details(s));
+            body.addView(row);
+            divider();
+        }
+    }
+
+    private static String title(Site s) {
+        return brand(s) + (s.tech.isEmpty() ? "" : "  " + s.tech.replace("/", " "));
+    }
+
+    private static String brand(Site s) {
+        return s.op == Ops.NAMES.length - 1 ? s.operator : Ops.NAMES[s.op];
+    }
+
+    private void details(Site s) {
+        final int id = ++pick;
+        io.execute(() -> {
+            int area = Coverage.area(db.placesNear(s.lat, s.lon));
+            ui.post(() -> { if (id == pick && !gone()) details(s, area); });
+        });
+    }
+
+    private void details(Site s, int area) {
+        if (me != null) Geo.fill(s, me.getLatitude(), me.getLongitude());
+        openSheet(brand(s), (s.address.isEmpty() ? "" : s.address + "\n") + s.city + ", " + s.uf, s.op);
+        List<Coverage> list = Coverage.of(s.bands, area);
+        if (list.isEmpty()) show(s, null);
+        else coverage(s, area, list);
+
+        LinearLayout actions = new LinearLayout(this);
+        MaterialButton go = new MaterialButton(this);
+        go.setText("Abrir rota");
+        go.setOnClickListener(v -> open(String.format(Locale.US, "geo:%f,%f?q=%f,%f", s.lat, s.lon, s.lat, s.lon)));
+        MaterialButton copy = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        copy.setText("Copiar local");
+        copy.setOnClickListener(v -> {
+            ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Antena",
+                String.format(Locale.US, "%.6f, %.6f", s.lat, s.lon)));
+            say("Coordenadas copiadas");
+        });
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, -2, 1), half2 = new LinearLayout.LayoutParams(0, -2, 1);
+        half2.setMarginStart(px(12));
+        actions.addView(go, half);
+        actions.addView(copy, half2);
+        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(-1, -2);
+        al.setMargins(0, px(12), 0, px(8));
+        body.addView(actions, al);
+
+        if (s.distance >= 0) fact("Distância até você", Geo.text(s) + " (norte verdadeiro)");
+        fact("Frequências", s.bands.replace("; ", "\n"));
+        fact("Empresa", s.operator);
+        fact("Coordenadas", String.format(Locale.US, "%.6f, %.6f", s.lat, s.lon));
+        fact("Estação na Anatel", s.station);
+    }
+
+    private void coverage(Site s, int area, List<Coverage> list) {
+        body.addView(label("Alcance estimado", 16, R.color.text, true));
+        ChipGroup g = new ChipGroup(this);
+        g.setSingleSelection(true);
+        g.setSelectionRequired(true);
+        g.setChipSpacingVertical(0);
+        TextView strong = legend(s.op, true), limit = legend(s.op, false);
+        Coverage first = Coverage.widest(list);
+        for (Coverage c : list) {
+            Chip chip = new Chip(this);
+            chip.setId(View.generateViewId());
+            chip.setText(c.gen + " · " + c.mhz + " MHz");
+            chip.setCheckable(true);
+            chip.setCheckedIconVisible(false);
+            chip.setChipBackgroundColor(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
+                new int[]{getColor(R.color.ink), getColor(R.color.soft)}));
+            chip.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
+                new int[]{getColor(R.color.on_ink), getColor(R.color.text)}));
+            chip.setChipStrokeWidth(0);
+            chip.setOnCheckedChangeListener((v, checked) -> {
+                if (!checked) return;
+                strong.setText("Sinal forte, até dentro de casa: " + Coverage.text(c.strong));
+                limit.setText("Limite, ao ar livre: " + Coverage.text(c.limit));
+                show(s, c);
+            });
+            g.addView(chip);
+            if (c == first) chip.setChecked(true);
+        }
+        body.addView(g);
+        body.addView((View) strong.getParent());
+        body.addView((View) limit.getParent());
+        TextView note = label("Estimativa para " + Coverage.AREA[area] + ", supondo torre de 30 m. Prédios, morros, potência "
+            + "e direção da antena mudam o alcance real" + (area == Coverage.RURAL ? "."
+            : ", e na cidade o celular costuma trocar para uma antena vizinha antes do limite."), 13, R.color.muted, false);
+        note.setPadding(0, px(6), 0, 0);
+        body.addView(note);
+    }
+
+    /** Linha com a amostra do círculo; devolve o texto a preencher. */
+    private TextView legend(int op, boolean strong) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, px(3), 0, px(3));
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(Ops.COLORS[op] & 0xFFFFFF | (strong ? 0x66000000 : 0x2A000000));
+        if (strong) d.setStroke(px(2), Ops.COLORS[op]); else d.setStroke(px(2), Ops.COLORS[op], 3 * dp, 2 * dp);
+        View dot = new View(this);
+        dot.setBackground(d);
+        row.addView(dot, new LinearLayout.LayoutParams(px(18), px(18)));
+        TextView t = label("", 15, R.color.text, false);
+        t.setPadding(px(10), 0, 0, 0);
+        row.addView(t);
+        return t;
+    }
+
+    private void fact(String k, String v) {
+        if (v == null || v.trim().isEmpty()) return;
+        divider();
+        TextView a = label(k, 13, R.color.muted, false), b = label(v, 15, R.color.text, false);
+        a.setPadding(0, px(10), 0, 0);
+        b.setPadding(0, 0, 0, px(10));
+        b.setTextIsSelectable(true);
+        body.addView(a);
+        body.addView(b);
+    }
+
+    /** Desenha o alcance e enquadra o círculo no espaço livre acima do painel. */
+    private void show(Site s, Coverage c) {
+        overlay.select(s, c);
+        int free = map.getHeight() - sheet.getPeekHeight(), top = findViewById(R.id.filters).getBottom();
+        double zoom = 16;
+        if (c != null) {
+            double room = Math.min(map.getWidth(), free - top) * .92;
+            zoom = Math.log(Math.cos(Math.toRadians(s.lat)) * 40075016.7 * room
+                / (2 * c.limit * TileSystem.getTileSize())) / Math.log(2);
+        }
+        frame(new GeoPoint(s.lat, s.lon), Math.max(5, Math.min(17, zoom)));
+    }
+
+    /** Centraliza o ponto na parte do mapa que o painel não cobre. */
+    private void frame(GeoPoint p, double zoom) {
+        int free = map.getHeight() - sheet.getPeekHeight(), top = findViewById(R.id.filters).getBottom();
+        map.setMapCenterOffset(0, (free + top) / 2 - map.getHeight() / 2);
+        map.getController().setZoom(zoom);
+        map.getController().setCenter(p);
+        map.invalidate();
+    }
+
+    private void open(String uri) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(uri))); }
+        catch (android.content.ActivityNotFoundException e) { say("Nenhum app instalado para abrir isso"); }
+    }
+
+    private void about() {
+        if (db == null) return;
+        io.execute(() -> {
+            String t = db.meta("total") + " antenas licenciadas\nDados de " + db.meta("date")
+                + "\nFonte: Anatel, dados abertos (CC-BY)\n\nO app procura dados novos toda semana e baixa a base "
+                + "publicada a cada mês (cerca de 7 MB).\n\nUma antena licenciada pode estar desligada, e a mais "
+                + "próxima nem sempre é a que atende o seu aparelho. O alcance é uma estimativa de cálculo, não uma "
+                + "medição.\n\nMapa: © colaboradores do OpenStreetMap. App independente, sem vínculo com a Anatel ou "
+                + "as operadoras.";
+            ui.post(() -> {
+                if (!gone()) new MaterialAlertDialogBuilder(this).setTitle("Antenas Brasil " + BuildConfig.VERSION_NAME)
+                    .setMessage(t).setPositiveButton("Fechar", null)
+                    .setNeutralButton("Atualizar agora", (d, i) -> update(true)).show();
+            });
+        });
+    }
+
+    private void locate(boolean list) {
+        listOnFix = list;
+        centerOnFix = true;
+        if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION}, 1);
+            return;
+        }
+        startGps(true);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) {
+        super.onRequestPermissionsResult(code, p, r);
+        if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+            startGps(true);
+        else say("Sem a permissão de localização, use a busca por cidade.");
+    }
+
+    private void startGps(boolean tell) {
+        LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+        boolean any = false;
+        Location best = me;
+        try {
+            for (String p : lm.getProviders(true)) {
+                if (p.equals(LocationManager.PASSIVE_PROVIDER)) continue;
+                if (p.equals(LocationManager.GPS_PROVIDER) && checkSelfPermission(
+                    Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) continue;
+                lm.requestLocationUpdates(p, 3000, 5, this);
+                any = true;
+                Location l = lm.getLastKnownLocation(p);
+                if (l != null && System.currentTimeMillis() - l.getTime() < 120000
+                    && (best == null || l.getTime() > best.getTime())) best = l;
+            }
+        } catch (SecurityException e) { any = false; }
+        if (!tell) return;
+        if (!any) say("Ligue a localização do celular.");
+        else if (best != null) onLocationChanged(best);
+        else say("Procurando sua localização…");
+    }
+
+    @Override public void onLocationChanged(Location l) {
+        // Não troca um GPS recente por uma posição de rede bem pior.
+        if (me != null && l != me && l.getTime() - me.getTime() < 20000
+            && l.getAccuracy() > me.getAccuracy() * 2) return;
+        me = l;
+        GeoPoint g = new GeoPoint(l.getLatitude(), l.getLongitude());
+        overlay.setMe(g);
+        if (centerOnFix) {
+            centerOnFix = false;
+            closeSheet();
+            map.getController().setZoom(15.0);
+            map.getController().setCenter(g);
+        }
+        map.invalidate();
+        if (listOnFix && db != null) {
+            listOnFix = false;
+            boolean[] sel = on.clone();
+            io.execute(() -> {
+                List<Site> r = db.nearest(l.getLatitude(), l.getLongitude(), 30, sel);
+                ui.post(() -> {
+                    if (gone()) return;
+                    if (r.isEmpty()) say("Nenhuma antena encontrada.");
+                    else {
+                        choose("Mais próximas de você", r);
+                        frame(g, 15);
+                    }
+                });
+            });
+        }
+    }
+
+    @Override public void onStatusChanged(String p, int s, Bundle b) {}
+    @Override public void onProviderEnabled(String p) {}
+    @Override public void onProviderDisabled(String p) {}
+
+    @Override protected void onResume() {
+        super.onResume();
+        map.onResume();
+        if (me != null) startGps(false);
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        map.onPause();
+        ((LocationManager) getSystemService(Context.LOCATION_SERVICE)).removeUpdates(this);
+    }
+
+    @Override protected void onDestroy() {
+        ui.removeCallbacksAndMessages(null);
+        io.execute(() -> { if (db != null) db.close(); });
+        io.shutdown();
+        super.onDestroy();
+    }
+}

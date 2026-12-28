@@ -1,0 +1,177 @@
+package br.com.antenasbrasil;
+
+import static org.junit.Assert.*;
+
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.location.Location;
+import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.List;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.osmdroid.views.MapView;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+
+@RunWith(RobolectricTestRunner.class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = 34, qualifiers = "w400dp-h800dp-xhdpi")
+public class AppTest {
+    static final boolean[] ALL = {true, true, true, true, true, true};
+
+    @Test public void banco() throws Exception {
+        Db d = new Db(RuntimeEnvironment.getApplication());
+        int total = 0;
+        for (Site s : d.clusters(-35, 6, -75, -28, 3, ALL)) total += s.count;
+        assertTrue(total > 100000);
+        // A soma dos grupos e a consulta detalhada têm de bater na mesma área.
+        int n = 0;
+        for (Site s : d.clusters(-20.55, -20.40, -54.70, -54.50, .01, ALL)) n += s.count;
+        assertEquals(n, d.sites(-20.55, -20.40, -54.70, -54.50, ALL).size());
+        boolean[] vivo = {true, false, false, false, false, false};
+        for (Site s : d.sites(-20.55, -20.40, -54.70, -54.50, vivo)) assertEquals(0, s.op);
+        List<Site> near = d.nearest(-20.4697, -54.6201, 30, ALL);
+        assertEquals(30, near.size());
+        for (int i = 1; i < 30; i++) assertTrue(near.get(i).distance >= near.get(i - 1).distance);
+        assertEquals("Campo Grande", d.cities("campo grande").get(0).city);
+        assertEquals("São Paulo", d.cities("sao paulo").get(0).city);
+        assertTrue(d.cities("d'oeste").size() > 0);
+        d.close();
+    }
+
+    @Test public void azimute() {
+        Site s = new Site();
+        s.lat = -20; s.lon = -53;
+        Geo.fill(s, -20, -54);
+        assertEquals(104490, s.distance, 100);
+        assertEquals(90, s.bearing, 1);
+        s.lat = -19; s.lon = -54;
+        Geo.fill(s, -20, -54);
+        assertEquals(0, s.bearing, .01);
+    }
+
+    static void settle() throws Exception {
+        for (int i = 0; i < 12; i++) {
+            Thread.sleep(150);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300));
+        }
+    }
+
+    static MapView find(View v) {
+        if (v instanceof MapView) return (MapView) v;
+        if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) {
+            MapView m = find(((ViewGroup) v).getChildAt(i));
+            if (m != null) return m;
+        }
+        return null;
+    }
+
+    static void shot(View v, String name) throws Exception {
+        Bitmap b = Bitmap.createBitmap(v.getWidth(), v.getHeight(), Bitmap.Config.ARGB_8888);
+        v.draw(new Canvas(b));
+        File dir = new File("build/telas");
+        dir.mkdirs();
+        try (FileOutputStream o = new FileOutputStream(new File(dir, name + ".png"))) {
+            b.compress(Bitmap.CompressFormat.PNG, 100, o);
+        }
+    }
+
+    @Test public void alcance() {
+        // Faixa baixa vai mais longe, campo mais que cidade, e o forte fica dentro do limite.
+        for (int a = 0; a < 3; a++) {
+            List<Coverage> c = Coverage.of("5G: 3500 MHz; 4G: 700, 1800, 2100 MHz; 2G: 1800 MHz", a);
+            assertEquals(3, c.size());
+            assertEquals(700, c.get(1).mhz);
+            assertSame(c.get(1), Coverage.widest(c));
+            for (Coverage x : c) assertTrue(x.strong < x.limit);
+            System.out.println(Coverage.AREA[a] + " 700: " + Coverage.text(c.get(1).strong) + "/" + Coverage.text(c.get(1).limit)
+                + " 1800: " + Coverage.text(c.get(2).strong) + "/" + Coverage.text(c.get(2).limit)
+                + " 3500: " + Coverage.text(c.get(0).strong) + "/" + Coverage.text(c.get(0).limit));
+        }
+        assertTrue(Coverage.meters(700, 2, 140) > Coverage.meters(700, 0, 140));
+        assertTrue(Coverage.of("", 0).isEmpty());
+    }
+
+    @Test public void atualizacao() throws Exception {
+        android.content.Context c = RuntimeEnvironment.getApplication();
+        Updater.ensure(c);
+        byte[] bin = java.nio.file.Files.readAllBytes(new File("src/main/assets/antenas.bin").toPath());
+        String real = new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(
+            new File("src/main/assets/dados.json").toPath()))).getString("sha256");
+        String[] json = {""};
+        okhttp3.mockwebserver.MockWebServer h = new okhttp3.mockwebserver.MockWebServer();
+        h.setDispatcher(new okhttp3.mockwebserver.Dispatcher() {
+            @Override public okhttp3.mockwebserver.MockResponse dispatch(okhttp3.mockwebserver.RecordedRequest r) {
+                boolean j = r.getPath().endsWith("json");
+                return new okhttp3.mockwebserver.MockResponse().setBody(
+                    new okio.Buffer().write(j ? json[0].getBytes() : bin));
+            }
+        });
+        h.start();
+        String base = "http://127.0.0.1:" + h.getPort();
+        try {
+            String fmt = "{\"schema\":1,\"iso\":\"%s\",\"sha256\":\"%s\",\"url\":\"" + base + "/a.bin\"}";
+            json[0] = String.format(fmt, "2020-01-01", real);
+            assertFalse(Updater.update(c, base + "/d.json"));
+            json[0] = String.format(fmt, "2099-01-01", "00");
+            assertThrows(java.io.IOException.class, () -> Updater.update(c, base + "/d.json"));
+            json[0] = String.format(fmt, "2099-01-01", real);
+            assertTrue(Updater.update(c, base + "/d.json"));
+            assertFalse(Updater.update(c, base + "/d.json"));
+            Updater.ensure(c);
+            Db d = new Db(c);
+            assertFalse(d.meta("total").isEmpty());
+            d.close();
+        } finally { h.shutdown(); }
+    }
+
+    static android.widget.LinearLayout body(MainActivity a) { return a.findViewById(R.id.body); }
+
+    void percorrer(String p) throws Exception {
+        // Evita rede no teste: finge que a verificação semanal já ocorreu.
+        RuntimeEnvironment.getApplication().getSharedPreferences("base", 0).edit()
+            .putLong("check", System.currentTimeMillis()).commit();
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().visible().get();
+        settle();
+        View root = a.getWindow().getDecorView();
+        shot(root, p + "1-brasil");
+        ((TextView) a.findViewById(R.id.search)).setText("campo gr");
+        settle();
+        assertTrue(((android.widget.ListView) a.findViewById(R.id.cities)).getCount() > 0);
+        shot(root, p + "2-busca");
+        ((TextView) a.findViewById(R.id.search)).setText("");
+        Location l = new Location("gps");
+        l.setLatitude(-20.4697); l.setLongitude(-54.6201); l.setTime(System.currentTimeMillis());
+        for (String n : new String[]{"listOnFix", "centerOnFix"}) {
+            java.lang.reflect.Field f = MainActivity.class.getDeclaredField(n);
+            f.setAccessible(true);
+            f.set(a, true);
+        }
+        a.onLocationChanged(l);
+        settle();
+        assertEquals(60, body(a).getChildCount());
+        shot(root, p + "3-proximas");
+        body(a).getChildAt(0).performClick();
+        settle();
+        shot(root, p + "4-alcance");
+        assertEquals("Vivo", ((TextView) a.findViewById(R.id.title)).getText().toString());
+        a.getOnBackPressedDispatcher().onBackPressed();
+        settle();
+        assertEquals(View.VISIBLE, a.findViewById(R.id.buttons).getVisibility());
+        shot(root, p + "5-cidade");
+    }
+
+    @Test public void telas() throws Exception { percorrer("claro-"); }
+
+    @Test @Config(sdk = 34, qualifiers = "w400dp-h800dp-night-xhdpi")
+    public void telasEscuras() throws Exception { percorrer("escuro-"); }
+}

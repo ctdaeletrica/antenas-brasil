@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">Antenas Brasil</string>
+    <color name="ink">#0B4F6C</color>
+    <color name="on_ink">#FFFFFF</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="soft">#E8F0F3</color>
+    <color name="text">#14262E</color>
+    <color name="muted">#52666F</color>
+    <color name="line">#D5E0E4</color>
+    <color name="map_bg">#DDE6E9</color>
+    <style name="AppTheme" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/ink</item>
+        <item name="colorOnPrimary">@color/on_ink</item>
+        <item name="colorPrimaryContainer">@color/ink</item>
+        <item name="colorOnPrimaryContainer">@color/on_ink</item>
+        <item name="colorSecondaryContainer">@color/soft</item>
+        <item name="colorOnSecondaryContainer">@color/text</item>
+        <item name="colorSurface">@color/surface</item>
+        <item name="colorOnSurface">@color/text</item>
+        <item name="colorOnSurfaceVariant">@color/muted</item>
+        <item name="elevationOverlayEnabled">false</item>
+        <item name="android:colorBackground">@color/surface</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
