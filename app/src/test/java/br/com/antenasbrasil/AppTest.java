@@ -415,7 +415,30 @@ public class AppTest {
         String where = ((TextView) a.findViewById(R.id.subtitle)).getText().toString();
         assertTrue(where, where.startsWith("Pino a ") && where.contains("Rua 14 de Julho"));
         assertEquals(View.GONE, pin.getVisibility());
-        shot(root, p + "6-sinal");
+        for (int i = 0; i < 2; i++) { shot(root, p + "6-sinal"); settle(); }
+        java.lang.reflect.Field of = MainActivity.class.getDeclaredField("overlay");
+        of.setAccessible(true);
+        SiteOverlay ov = (SiteOverlay) of.get(a);
+        assertEquals(3, ov.beams().size());
+        Site b0 = ov.beams().get(0).site;
+        String far = ov.beams().get(0).text;
+        assertTrue(far, far.endsWith(Geo.distance(b0.distance)));
+        // As antenas ficam dentro da área livre do mapa.
+        for (SiteOverlay.Beam x : ov.beams()) {
+            android.graphics.Point q = mp.getProjection().toPixels(new org.osmdroid.util.GeoPoint(x.site.lat, x.site.lon), null);
+            assertTrue(x.text + q, q.x > 0 && q.x < mp.getWidth() && q.y > a.findViewById(R.id.filters).getBottom()
+                && q.y < mp.getHeight() * .56);
+        }
+        // Detalhes de uma antena e volta, com a distância até o pino, não até o aparelho.
+        body(a).getChildAt(3).performClick();
+        settle();
+        assertEquals(1, ov.beams().size());
+        shot(root, p + "6x-antena");
+        a.getOnBackPressedDispatcher().onBackPressed();
+        settle();
+        assertEquals("Sinal provável aqui", ((TextView) a.findViewById(R.id.title)).getText().toString());
+        assertEquals(3, ov.beams().size());
+        assertEquals(far, ov.beams().get(0).text);
         // "Mover o pino" volta exatamente ao ponto analisado; voltar cancela.
         body(a).getChildAt(1).performClick();
         settle();
@@ -496,7 +519,22 @@ public class AppTest {
         a.findViewById(R.id.adjust_ok).performClick();
         settle();
         assertTrue(((TextView) a.findViewById(R.id.subtitle)).getText().toString().startsWith("Local aproximado"));
-        shot(root, p + "7-rural");
+        for (int i = 0; i < 3; i++) { shot(root, p + "7-rural"); settle(); }
+        java.lang.reflect.Method sg = MainActivity.class.getDeclaredMethod("signal", double.class, double.class, String.class);
+        sg.setAccessible(true);
+        fundo(a, 2);
+        sg.invoke(a, -7.0367, -41.3767, "Sussuapara");
+        settle();
+        for (int i = 0; i < 6; i++) { shot(root, p + "7b-sussuapara"); settle(); }
+        assertFalse(ov.beams().isEmpty());
+        // Fechar o painel mantém as linhas; um novo pino apaga.
+        a.findViewById(R.id.close).performClick();
+        settle();
+        assertFalse(ov.beams().isEmpty());
+        shot(root, p + "7c-fechado");
+        a.findViewById(R.id.mark).performClick();
+        assertTrue(ov.beams().isEmpty());
+        fundo(a, 0);
         a.getOnBackPressedDispatcher().onBackPressed();
         ((ViewGroup) a.findViewById(R.id.chips)).getChildAt(0).performClick();
         android.widget.PopupMenu menu = org.robolectric.shadows.ShadowPopupMenu.getLatestPopupMenu();

@@ -87,6 +87,8 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     private final List<org.osmdroid.tileprovider.MapTileProviderBase> labelTiles = new ArrayList<>();
     /** Endereço de onde partiu o ajuste do pino; nulo quando o ponto foi escolhido direto no mapa. */
     private Places origin;
+    /** Reabre o resultado do ponto marcado; again é o mesmo, só enquanto se vê uma antena dele. */
+    private Runnable result, again;
     private volatile int request;
     private int pick;
     private volatile int reachJob;
@@ -194,6 +196,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
             origin = null;
             signal(lat, lon, "Ponto marcado no mapa");
         });
+        overlay.setPinTap(() -> { if (!adjusting && result != null) result.run(); });
         map.getOverlays().add(overlay);
         android.content.SharedPreferences sp = getSharedPreferences("tela", 0);
         background(Math.max(0, Math.min(2, sp.getInt("fundo", sp.getBoolean("satelite", false) ? 1 : 0))));
@@ -227,6 +230,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
             @Override public void handleOnBackPressed() {
                 if (findViewById(R.id.results).getVisibility() == View.VISIBLE) endSearch();
                 else if (adjusting) endAdjust();
+                else if (again != null) again.run();
                 else closeSheet();
             }
         };
@@ -247,6 +251,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
 
     private void sheetClosed() {
         stopLive();
+        again = null;
         pick++;
         overlay.select(null, null);
         map.setMapCenterOffset(0, 0);
@@ -257,6 +262,8 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
 
     private void openSheet(String title, String subtitle, int op) {
         stopLive();
+        again = null;
+        overlay.setBeams(java.util.Collections.emptyList());
         TextView t = findViewById(R.id.title), s = findViewById(R.id.subtitle), b = findViewById(R.id.badge);
         t.setText(title);
         s.setText(subtitle);
@@ -570,6 +577,8 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
 
     private void signal(GeoPoint at, String name, int area, boolean hills, List<Signal> list) {
         openSheet("Sinal provável aqui", name, -1);
+        result = () -> signal(at, name, area, hills, list);
+        List<SiteOverlay.Beam> beams = new ArrayList<>();
         TextView sum = label(Signal.summary(list), 16, R.color.text, true);
         sum.setPadding(0, 0, 0, px(8));
         body.addView(sum);
@@ -583,10 +592,12 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         for (Signal s : list) {
             divider();
             Site from = s.site();
+            // Ver os detalhes de uma antena recalcula a distância até você; aqui vale a do ponto marcado.
+            if (from != null) Geo.fill(from, at.getLatitude(), at.getLongitude());
             boolean hit = s.level() > Signal.NONE;
             LinearLayout row = row(s.op, s.operator, hit ? s.detail() : from == null
                 ? "Nenhuma antena em " + Math.round(Signal.radiusKm(area)) + " km" : "Longe demais ou atrás de morro",
-                from == null ? "" : Geo.distance(from.distance));
+                from == null ? "" : Geo.text(from).replace(" · ", "\n"));
             LinearLayout mid = (LinearLayout) row.getChildAt(1);
             LinearLayout line = new LinearLayout(this);
             line.setGravity(Gravity.CENTER_VERTICAL);
@@ -605,18 +616,66 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
             t.setPadding(px(6), 0, 0, 0);
             line.addView(t);
             mid.addView(line, 1);
-            if (from != null) row.setOnClickListener(v -> details(from));
+            if (from != null) {
+                mid.addView(label((hit ? "Antena provável: " : "Antena menos distante: ")
+                    + (from.address.isEmpty() ? from.city : from.address), 13, R.color.muted, false));
+                String who = s.operator.length() > 14 ? s.operator.substring(0, 13).trim() + "…" : s.operator;
+                beams.add(new SiteOverlay.Beam(from, who + "  " + Geo.distance(from.distance), hit));
+                row.setOnClickListener(v -> fromPin(from));
+            }
             body.addView(row);
         }
         divider();
         TextView note = label("Estimativa pela distância, frequência" + (hills ? " e relevo" : "") + " das antenas, para "
             + Coverage.AREA[area] + ". " + (hills ? "" : "Sem internet para baixar o relevo, os morros ficaram de fora. ")
             + "Não considera prédios, direção da antena nem rede cheia. Antes de trocar de operadora, teste com um "
-            + "chip no local.\n\nToque em uma operadora para ver a antena. Segure o dedo no mapa para testar outro ponto.",
+            + "chip no local.\n\nA linha no mapa mostra a antena provável, mas o celular pode usar outra. Toque em uma operadora para ver a antena dela. Segure o dedo no mapa para testar outro ponto.",
             13, R.color.muted, false);
         note.setPadding(0, px(10), 0, 0);
         body.addView(note);
-        frame(at, area == Coverage.RURAL ? 11.5 : 15);
+        overlay.setBeams(beams);
+        fitBeams(at, beams, area == Coverage.RURAL ? 11.5 : 15);
+    }
+
+    /** Enquadra o pino e as antenas que devem atender; se nenhuma atende, a menos distante. */
+    private void fitBeams(GeoPoint at, List<SiteOverlay.Beam> beams, double none) {
+        List<Site> show = new ArrayList<>();
+        Site close = null;
+        for (SiteOverlay.Beam b : beams) {
+            if (b.reaches) show.add(b.site);
+            if (close == null || b.site.distance < close.distance) close = b.site;
+        }
+        if (show.isEmpty() && close != null) show.add(close);
+        if (show.isEmpty()) { frame(at, none); return; }
+        double s = at.getLatitude(), n = s, w = at.getLongitude(), e = w;
+        for (Site x : show) {
+            s = Math.min(s, x.lat); n = Math.max(n, x.lat);
+            w = Math.min(w, x.lon); e = Math.max(e, x.lon);
+        }
+        int free = map.getHeight() - sheet.getPeekHeight(), top = findViewById(R.id.info).getTop() + px(44);
+        // Margem para o marcador e a etiqueta da distância não saírem da tela.
+        double roomX = Math.max(px(80), map.getWidth() - px(130)), roomY = Math.max(px(80), free - top - px(96));
+        double high = (n - s) / Math.cos(Math.toRadians((n + s) / 2));
+        double size = Math.max(Math.max((e - w) / roomX, high / roomY), 1e-9);
+        double zoom = Math.log(360 / (size * TileSystem.getTileSize())) / Math.log(2);
+        frame(new GeoPoint((n + s) / 2, (e + w) / 2), Math.max(5, Math.min(17, zoom)), top);
+    }
+
+    /** Detalhes de uma antena do resultado, ainda ligada ao pino e com caminho de volta. */
+    private void fromPin(Site s) {
+        List<SiteOverlay.Beam> one = new ArrayList<>();
+        for (SiteOverlay.Beam b : overlay.beams()) if (b.site == s) one.add(b);
+        Runnable to = result;
+        details(s, () -> {
+            overlay.setBeams(one);
+            again = to;
+            MaterialButton b = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+            b.setText("Voltar às operadoras");
+            b.setOnClickListener(v -> to.run());
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.bottomMargin = px(8);
+            body.addView(b, 0, lp);
+        });
     }
 
     private void go(Site city) {
@@ -717,7 +776,13 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     private void tapped(List<Site> hit) {
         endSearch();
         if (adjusting) return;
-        if (hit.isEmpty()) { closeSheet(); return; }
+        if (hit.isEmpty()) {
+            // Com o painel já fechado, um toque no vazio limpa o pino e as linhas.
+            if (sheet.getState() == BottomSheetBehavior.STATE_HIDDEN) overlay.setPin(null);
+            closeSheet();
+            return;
+        }
+        if (hit.size() == 1) for (SiteOverlay.Beam b : overlay.beams()) if (b.site == hit.get(0)) { fromPin(b.site); return; }
         List<Site> single = new ArrayList<>();
         for (Site s : hit) if (s.station != null) single.add(s);
         if (single.isEmpty()) {
@@ -790,11 +855,13 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         return s.op == Ops.NAMES.length - 1 ? s.operator : Ops.NAMES[s.op];
     }
 
-    private void details(Site s) {
+    private void details(Site s) { details(s, () -> {}); }
+
+    private void details(Site s, Runnable then) {
         final int id = ++pick;
         io.execute(() -> {
             int area = Coverage.area(db.placesNear(s.lat, s.lon));
-            ui.post(() -> { if (id == pick && !gone()) details(s, area); });
+            ui.post(() -> { if (id == pick && !gone()) { details(s, area); then.run(); } });
         });
     }
 
@@ -956,8 +1023,10 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
     }
 
     /** Centraliza o ponto na parte do mapa que o painel não cobre. */
-    private void frame(GeoPoint p, double zoom) {
-        int free = map.getHeight() - sheet.getPeekHeight(), top = findViewById(R.id.filters).getBottom();
+    private void frame(GeoPoint p, double zoom) { frame(p, zoom, findViewById(R.id.filters).getBottom()); }
+
+    private void frame(GeoPoint p, double zoom, int top) {
+        int free = map.getHeight() - sheet.getPeekHeight();
         map.setMapCenterOffset(0, (free + top) / 2 - map.getHeight() / 2);
         map.getController().setZoom(zoom);
         map.getController().setCenter(p);

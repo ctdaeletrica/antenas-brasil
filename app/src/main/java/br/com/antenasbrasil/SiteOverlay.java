@@ -18,6 +18,13 @@ import org.osmdroid.views.overlay.Overlay;
 
 final class SiteOverlay extends Overlay {
     interface Tap { void onTap(List<Site> hit); }
+    /** Antena provável de uma operadora para o ponto marcado, com a distância que vai escrita no mapa. */
+    static final class Beam {
+        final Site site;
+        final String text;
+        final boolean reaches;
+        Beam(Site site, String text, boolean reaches) { this.site = site; this.text = text; this.reaches = reaches; }
+    }
     interface Hold { void onHold(double lat, double lon); }
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), ring = new Paint(Paint.ANTI_ALIAS_FLAG),
@@ -36,6 +43,8 @@ final class SiteOverlay extends Overlay {
     private GeoPoint me, pin;
     private List<Site> links = Collections.emptyList();
     private Hold hold;
+    private List<Beam> beams = Collections.emptyList();
+    private Runnable pinTap;
 
     SiteOverlay(float dp, int surface, int ink, boolean night, Tap tap) {
         this.night = night;
@@ -58,7 +67,12 @@ final class SiteOverlay extends Overlay {
     void setMe(GeoPoint p) { me = p; }
     /** Liga você às antenas candidatas; a primeira é a mais provável. */
     void setLinks(List<Site> l) { links = l; }
-    void setPin(GeoPoint p) { pin = p; }
+    /** Trocar o pino apaga as ligações do ponto anterior. */
+    void setPin(GeoPoint p) { pin = p; beams = Collections.emptyList(); }
+    /** Liga o pino à antena provável de cada operadora. */
+    void setBeams(List<Beam> l) { beams = l; }
+    List<Beam> beams() { return beams; }
+    void setPinTap(Runnable r) { pinTap = r; }
     void setHold(Hold h) { hold = h; }
     void select(Site s, Coverage c) { selected = s; coverage = c; setReach(null, null); }
     /** Mancha com relevo no lugar dos círculos. */
@@ -99,7 +113,7 @@ final class SiteOverlay extends Overlay {
             c.drawCircle(p.x, p.y, near, dash);
         }
         // Com uma antena escolhida o resto fica em segundo plano para o alcance aparecer.
-        int dim = selected == null ? -1 : c.saveLayerAlpha(null, 0x70);
+        int dim = selected == null && beams.isEmpty() ? -1 : c.saveLayerAlpha(null, 0x70);
         for (Site s : items) {
             pj.toPixels(new GeoPoint(s.lat, s.lon), p);
             if (s.count == 1) marker(c, s, p, radius(s)); else donut(c, s, p);
@@ -116,6 +130,7 @@ final class SiteOverlay extends Overlay {
             c.drawLine(q.x, q.y, p.x, p.y, dash);
             if (i > 0) marker(c, s, p, 13 * dp);
         }
+        beams(c, pj);
         dash.setStrokeWidth(2 * dp);
         if (selected != null) {
             pj.toPixels(new GeoPoint(selected.lat, selected.lon), p);
@@ -143,6 +158,79 @@ final class SiteOverlay extends Overlay {
             c.drawCircle(p.x, p.y, 7 * dp, fill);
             c.drawCircle(p.x, p.y, 7 * dp, ring);
         }
+    }
+
+    /** Linhas do pino às antenas e, junto de cada antena, a operadora e a distância. */
+    private void beams(Canvas c, Projection pj) {
+        if (pin == null || beams.isEmpty()) return;
+        Point from = pj.toPixels(pin, null);
+        for (int i = beams.size() - 1; i >= 0; i--) {
+            Beam b = beams.get(i);
+            Point q = pj.toPixels(new GeoPoint(b.site.lat, b.site.lon), null);
+            dash.setPathEffect(b.reaches ? null : new DashPathEffect(new float[]{5 * dp, 6 * dp}, 0));
+            if (b.reaches) {
+                dash.setColor(night ? 0xB0000000 : 0xE0FFFFFF);
+                dash.setStrokeWidth(6.5f * dp);
+                c.drawLine(from.x, from.y, q.x, q.y, dash);
+            }
+            dash.setColor(stainColor(b.site.op));
+            dash.setAlpha(b.reaches ? 255 : 170);
+            dash.setStrokeWidth((b.reaches ? 3.5f : 2) * dp);
+            c.drawLine(from.x, from.y, q.x, q.y, dash);
+        }
+        dash.setPathEffect(null);
+        List<RectF> busy = new ArrayList<>();
+        android.graphics.Rect screen = c.getClipBounds();
+        busy.add(new RectF(from.x - 13 * dp, from.y - 40 * dp, from.x + 13 * dp, from.y));
+        List<Point> at = spots(pj);
+        float r = 14 * dp;
+        for (int i = 0; i < beams.size(); i++) {
+            Point q = at.get(i);
+            marker(c, beams.get(i).site, q, r);
+            busy.add(new RectF(q.x - r, q.y - r, q.x + r, q.y + r));
+        }
+        for (int i = 0; i < beams.size(); i++) {
+            Beam b = beams.get(i);
+            Point q = at.get(i);
+            text.setTextSize(13 * dp);
+            float w = text.measureText(b.text) / 2 + 8 * dp, h = 11 * dp, dy = r + h + 3 * dp, dx = r + w + 3 * dp;
+            // Escolhe um lugar livre em volta da antena; se tudo estiver ocupado, desce.
+            float[][] tries = {{0, dy}, {0, -dy}, {dx, 0}, {-dx, 0}, {dx, dy}, {-dx, dy}, {dx, -dy}, {-dx, -dy},
+                {0, dy + 24 * dp}, {0, -dy - 24 * dp}, {0, dy + 48 * dp}, {0, dy + 72 * dp}};
+            RectF box = null;
+            for (float[] t : tries) {
+                box = new RectF(q.x + t[0] - w, q.y + t[1] - h, q.x + t[0] + w, q.y + t[1] + h);
+                // Antena à vista perto da borda: a etiqueta não pode sair da tela.
+                if (screen.contains(q.x, q.y)) box.offset(Math.max(0, screen.left + 4 * dp - box.left)
+                    - Math.max(0, box.right - screen.right + 4 * dp), 0);
+                boolean free = true;
+                for (RectF o : busy) if (RectF.intersects(o, box)) { free = false; break; }
+                if (free) break;
+            }
+            busy.add(box);
+            fill.setColor(Color.WHITE);
+            c.drawRoundRect(box, h, h, fill);
+            dash.setColor(Ops.COLORS[b.site.op]);
+            dash.setStrokeWidth(1.5f * dp);
+            c.drawRoundRect(box, h, h, dash);
+            text.setColor(0xFF14262E);
+            c.drawText(b.text, box.centerX(), box.centerY() + 4.6f * dp, text);
+        }
+    }
+
+    /** Onde desenhar cada antena: as que dividem a mesma torre ficam lado a lado. */
+    private List<Point> spots(Projection pj) {
+        List<Point> at = new ArrayList<>();
+        for (Beam b : beams) {
+            Point q = pj.toPixels(new GeoPoint(b.site.lat, b.site.lon), null);
+            for (int i = 0; i < at.size(); i++)
+                if (Math.hypot(at.get(i).x - q.x, at.get(i).y - q.y) < 27 * dp) {
+                    q.x = at.get(i).x + Math.round(29 * dp);
+                    i = -1;
+                }
+            at.add(q);
+        }
+        return at;
     }
 
     private void marker(Canvas c, Site s, Point p, float r) {
@@ -187,6 +275,15 @@ final class SiteOverlay extends Overlay {
         // O mapa pode estar girado; compara no mesmo espaço em que os pontos são desenhados.
         Point t = pj.unrotateAndScalePoint((int) e.getX(), (int) e.getY(), null), p = new Point();
         List<Site> hit = new ArrayList<>();
+        List<Point> at = spots(pj);
+        for (int i = 0; i < at.size(); i++) if (Math.hypot(at.get(i).x - t.x, at.get(i).y - t.y) <= 18 * dp) {
+            tap.onTap(Collections.singletonList(beams.get(i).site));
+            return true;
+        }
+        if (pin != null && pinTap != null && !beams.isEmpty()) {
+            pj.toPixels(pin, p);
+            if (Math.hypot(p.x - t.x, p.y - 22 * dp - t.y) <= 22 * dp) { pinTap.run(); return true; }
+        }
         for (Site s : items) {
             pj.toPixels(new GeoPoint(s.lat, s.lon), p);
             if (Math.hypot(p.x - t.x, p.y - t.y) <= Math.max(radius(s), 20 * dp)) hit.add(s);
