@@ -53,7 +53,8 @@ final class Places {
     }
 
     private static void add(List<Places> out, String name, double lat, double lon, boolean rough) {
-        if (name == null || lat < -34 || lat > 5.5 || lon < -74.1 || lon > -28.5) return;
+        // Escrito assim para recusar também NaN.
+        if (name == null || !(lat >= -34 && lat <= 5.5 && lon >= -74.1 && lon <= -28.5)) return;
         for (Places p : out) if (p.name.equals(name)) return;
         out.add(new Places(name, lat, lon, rough));
     }

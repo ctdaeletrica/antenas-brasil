@@ -15,6 +15,9 @@ final class Coord {
         Pattern.compile("(?:[?&](?:q|query|ll|center|destination)=|geo:)(-?\\d+\\.\\d+)(?:,|%2C)\\+?(-?\\d+\\.\\d+)", Pattern.CASE_INSENSITIVE),
         Pattern.compile("@(-?\\d+\\.\\d+),(-?\\d+\\.\\d+)")};
 
+    /** Folga para link comprido; texto enorme travaria a tela. */
+    static final int MAX = 2000;
+
     final double lat, lon;
 
     private Coord(double lat, double lon) { this.lat = lat; this.lon = lon; }
@@ -31,6 +34,7 @@ final class Coord {
 
     /** Parece coordenada, mesmo que incompleta ou fora do Brasil; evita procurar como se fosse rua. */
     static boolean like(String t) {
+        if (t.length() > MAX) return false;
         String s = clean(t);
         return s.matches("[-+\\d.,;°'\"NSWE\\s]*\\d[-+\\d.,;°'\"NSWE\\s]*") && !t.trim().matches("\\d{2}\\.?\\d{3}-?\\d{0,3}")
             && s.matches("[-+].*|.*°.*|[NSWE]?\\s*\\d{1,2}[.,]\\d.*");
@@ -38,6 +42,7 @@ final class Coord {
 
     /** Nulo se não for uma coordenada dentro do Brasil. */
     static Coord parse(String t) {
+        if (t.length() > MAX) return null;
         for (Pattern p : LINK) {
             Matcher m = p.matcher(t);
             if (m.find()) return inside(Double.parseDouble(m.group(1)), Double.parseDouble(m.group(2)));

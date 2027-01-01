@@ -101,7 +101,7 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         super.onCreate(null);
         dp = getResources().getDisplayMetrics().density;
         Arrays.fill(on, true);
-        org.osmdroid.config.Configuration.getInstance().load(this, getSharedPreferences("osmdroid", 0));
+        privateTiles();
         org.osmdroid.config.Configuration.getInstance().setUserAgentValue(getPackageName());
         night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
             == Configuration.UI_MODE_NIGHT_YES;
@@ -446,8 +446,10 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         });
         d.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v -> {
             ClipData clip = getSystemService(ClipboardManager.class).getPrimaryClip();
-            CharSequence s = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).coerceToText(this);
+            // Só texto: um endereço de arquivo de outro app não é aberto.
+            CharSequence s = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
             if (s == null || s.length() == 0) { t.setError("Nada copiado ainda"); return; }
+            if (s.length() > Coord.MAX) { t.setError("O texto copiado é grande demais. " + EXAMPLE); return; }
             t.setError(null);
             t.setText(s.toString().trim());
             t.setSelection(t.length());
@@ -685,6 +687,26 @@ public class MainActivity extends AppCompatActivity implements LocationListener 
         origin = null;
         map.getController().setZoom(13.0);
         map.getController().setCenter(new GeoPoint(city.lat, city.lon));
+    }
+
+    /** Guarda o mapa na pasta privada do app; a biblioteca pode escolher o cartão, que outros apps leem no Android antigo. */
+    private void privateTiles() {
+        org.osmdroid.config.IConfigurationProvider conf = org.osmdroid.config.Configuration.getInstance();
+        android.content.SharedPreferences prefs = getSharedPreferences("osmdroid", 0);
+        String before = prefs.getString("osmdroid.cachePath", "");
+        java.io.File base = new java.io.File(getCacheDir(), "mapa"), tiles = new java.io.File(base, "tiles");
+        tiles.mkdirs();
+        prefs.edit().putString("osmdroid.basePath", base.getPath()).putString("osmdroid.cachePath", tiles.getPath()).commit();
+        conf.load(this, prefs);
+        // Apaga o que as versões anteriores guardaram fora daqui.
+        if (!before.isEmpty() && !before.equals(tiles.getPath()) && before.contains(getPackageName()))
+            new Thread(() -> wipe(new java.io.File(before))).start();
+    }
+
+    private static void wipe(java.io.File f) {
+        java.io.File[] in = f.listFiles();
+        if (in != null) for (java.io.File x : in) wipe(x);
+        f.delete();
     }
 
     private void endSearch() {

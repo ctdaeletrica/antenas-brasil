@@ -18,6 +18,8 @@ import java.util.concurrent.Future;
 final class Terrain implements Relief.Ground {
     static final String URL = "https://elevation-tiles-prod.s3.amazonaws.com/terrarium/";
     private static final int SIZE = 256, KEEP = 400;
+    /** Um bloco de mapa normal tem menos de 200 KB. */
+    static final int MAX_TILE = 2 << 20;
     private static final double WORLD = 40075016.7;
     private static Terrain last;
 
@@ -67,12 +69,25 @@ final class Terrain implements Relief.Ground {
         return s.distance + r <= radius * 1.001 && radius <= r * 2.5;
     }
 
+    /** Nulo se não for uma imagem de 256 x 256; confere o tamanho antes de ocupar memória com ela. */
+    static Bitmap decode(byte[] data) {
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, data.length, o);
+        return o.outWidth != SIZE || o.outHeight != SIZE ? null : BitmapFactory.decodeByteArray(data, 0, data.length);
+    }
+
+    static Bitmap decode(File f) throws IOException {
+        if (!f.exists() || f.length() > MAX_TILE) return null;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) { return decode(Updater.read(in, MAX_TILE)); }
+    }
+
     private static float[] tile(File f, String url) throws IOException {
-        Bitmap b = f.exists() ? BitmapFactory.decodeFile(f.getPath()) : null;
+        Bitmap b = decode(f);
         if (b == null) {
-            byte[] png = Updater.get(url);
-            b = BitmapFactory.decodeByteArray(png, 0, png.length);
-            if (b == null || b.getWidth() != SIZE || b.getHeight() != SIZE) throw new IOException("Relevo inválido");
+            byte[] png = Updater.get(url, MAX_TILE);
+            b = decode(png);
+            if (b == null) throw new IOException("Relevo inválido");
             File tmp = new File(f.getPath() + ".tmp");
             try (FileOutputStream o = new FileOutputStream(tmp)) { o.write(png); }
             tmp.renameTo(f);

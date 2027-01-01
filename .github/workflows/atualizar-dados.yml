@@ -11,19 +11,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Baixar da Anatel
         run: >
-          curl -fsSL --retry 5 --retry-delay 30 --retry-all-errors -o /tmp/smp.zip
+          curl -fsSL --proto '=https' --max-filesize 1000000000 --retry 5 --retry-delay 30 --retry-all-errors -o /tmp/smp.zip
           https://www.anatel.gov.br/dadosabertos/paineis_de_dados/outorga_e_licenciamento/estacoes_smp.zip
-      - name: Gerar e publicar
+      - name: Gerar
+        run: |
+          set -euo pipefail
+          TAG="dados-$(date -u +%Y%m%d)-${{ github.run_number }}"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          python3 tools/build_db.py /tmp/smp.zip /tmp/saida \
+            "https://github.com/${{ github.repository }}/releases/download/$TAG/antenas.bin"
+      - name: Publicar
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="dados-$(date -u +%Y%m%d)-${{ github.run_number }}"
-          python3 tools/build_db.py /tmp/smp.zip /tmp/saida \
-            "https://github.com/${{ github.repository }}/releases/download/$TAG/antenas.bin"
           gh release create "$TAG" /tmp/saida/antenas.bin --latest=false \
             --title "Base de antenas $(date -u +%m/%Y)" --notes "Base gerada dos dados abertos da Anatel. O app baixa sozinho."
           cp /tmp/saida/dados.json dados.json

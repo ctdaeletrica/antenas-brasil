@@ -2,7 +2,6 @@ package br.com.antenasbrasil;
 
 import android.content.Context;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Point;
@@ -150,18 +149,16 @@ final class Sharp extends Overlay {
 
     private Bitmap load(int x, int y, int z) throws Exception {
         File f = new File(dir, z + "_" + x + "_" + y);
-        if (f.exists()) {
-            Bitmap b = BitmapFactory.decodeFile(f.getPath());
-            if (b != null) {
-                f.setLastModified(System.currentTimeMillis());
-                return b;
-            }
+        Bitmap b = Terrain.decode(f);
+        if (b != null) {
+            f.setLastModified(System.currentTimeMillis());
+            return b;
         }
         byte[] data;
-        try { data = Updater.get(base + z + "/" + y + "/" + x + "?blankTile=false"); }
+        try { data = Updater.get(base + z + "/" + y + "/" + x + "?blankTile=false", Terrain.MAX_TILE); }
         catch (FileNotFoundException e) { return null; }
-        Bitmap b = BitmapFactory.decodeByteArray(data, 0, data.length);
-        if (b == null || b.getWidth() != 256) return null;
+        b = Terrain.decode(data);
+        if (b == null) return null;
         File tmp = new File(f.getPath() + ".tmp");
         try (FileOutputStream o = new FileOutputStream(tmp)) { o.write(data); }
         tmp.renameTo(f);

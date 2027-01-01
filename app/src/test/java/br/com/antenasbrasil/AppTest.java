@@ -217,6 +217,46 @@ public class AppTest {
             assertFalse(t, Coord.like(t));
     }
 
+    private static void png(java.io.ByteArrayOutputStream o, int w, int h) throws Exception {
+        java.io.ByteArrayOutputStream z = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.DeflaterOutputStream d = new java.util.zip.DeflaterOutputStream(z)) { d.write(new byte[(w + 1) * h]); }
+        o.write(new byte[]{(byte) 137, 80, 78, 71, 13, 10, 26, 10});
+        byte[] head = java.nio.ByteBuffer.allocate(13).putInt(w).putInt(h).put(new byte[]{8, 0, 0, 0, 0}).array();
+        Object[][] parts = {{"IHDR", head}, {"IDAT", z.toByteArray()}, {"IEND", new byte[0]}};
+        for (Object[] p : parts) {
+            byte[] name = ((String) p[0]).getBytes(), body = (byte[]) p[1];
+            java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+            crc.update(name);
+            crc.update(body);
+            o.write(java.nio.ByteBuffer.allocate(12 + body.length).putInt(body.length).put(name).put(body).putInt((int) crc.getValue()).array());
+        }
+    }
+
+    /** Arquivos estragados ou feitos de má-fé, vindos da internet ou da área de transferência. */
+    @Test public void entradaHostil() throws Exception {
+        java.io.ByteArrayOutputStream z = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.GZIPOutputStream g = new java.util.zip.GZIPOutputStream(z)) { g.write(new byte[5 << 20]); }
+        File f = File.createTempFile("bomba", null);
+        assertThrows(java.io.IOException.class, () -> Updater.unpack(z.toByteArray(), f, 1 << 20));
+        assertTrue(f.length() <= 1 << 20);
+        Updater.unpack(z.toByteArray(), f, 5 << 20);
+        assertEquals(5 << 20, f.length());
+        for (int[] wh : new int[][]{{256, 256}, {256, 4000}, {300, 256}}) {
+            java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+            png(o, wh[0], wh[1]);
+            assertEquals(wh[1] == 256 && wh[0] == 256, Terrain.decode(o.toByteArray()) != null);
+        }
+        assertNull(Terrain.decode(new byte[]{1, 2, 3}));
+        assertTrue(Coverage.of("4G: 7_00, 2147483648, abc MHz; 3G: ", 0).isEmpty());
+        assertEquals(700, Coverage.of("4G: x, 700 MHz", 0).get(0).mhz);
+        String huge = new String(new char[3000000]).replace('\0', '1') + "x";
+        long t = System.nanoTime();
+        assertNull(Coord.parse(huge));
+        assertFalse(Coord.like(huge));
+        assertNull(Coord.parse(huge.substring(0, Coord.MAX - 1) + "x"));
+        assertTrue((System.nanoTime() - t) / 1e9 < 2);
+    }
+
     @Test public void azimute() {
         Site s = new Site();
         s.lat = -20; s.lon = -53;
@@ -291,9 +331,16 @@ public class AppTest {
             String fmt = "{\"schema\":1,\"iso\":\"%s\",\"sha256\":\"%s\",\"url\":\"" + base + "/a.bin\"}";
             json[0] = String.format(fmt, "2020-01-01", real);
             assertFalse(Updater.update(c, base + "/d.json"));
-            json[0] = String.format(fmt, "2099-01-01", "00");
+            String tomorrow = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                .format(new java.util.Date(System.currentTimeMillis() + 24L * 3600 * 1000));
+            // Data adiantada travaria as próximas atualizações: o app ignora.
+            for (String bad : new String[]{"2099-01-01", "2107-12-31", "9", "amanhã"}) {
+                json[0] = String.format(fmt, bad, real);
+                assertFalse(bad, Updater.update(c, base + "/d.json"));
+            }
+            json[0] = String.format(fmt, tomorrow, "00");
             assertThrows(java.io.IOException.class, () -> Updater.update(c, base + "/d.json"));
-            json[0] = String.format(fmt, "2099-01-01", real);
+            json[0] = String.format(fmt, tomorrow, real);
             assertTrue(Updater.update(c, base + "/d.json"));
             assertFalse(Updater.update(c, base + "/d.json"));
             Updater.ensure(c);
@@ -332,7 +379,7 @@ public class AppTest {
         org.robolectric.shadows.ShadowGeocoder.setIsPresent(false);
         okhttp3.mockwebserver.MockWebServer h = new okhttp3.mockwebserver.MockWebServer();
         h.enqueue(new okhttp3.mockwebserver.MockResponse().setBody("[{\"lat\":\"-20.46\",\"lon\":\"-54.61\",\"addresstype\":\"road\","
-            + "\"display_name\":\"Rua 14 de Julho, Campo Grande\"},{\"lat\":\"40\",\"lon\":\"-8\",\"display_name\":\"Portugal\"}]"));
+            + "\"display_name\":\"Rua 14 de Julho, Campo Grande\"},{\"lat\":\"40\",\"lon\":\"-8\",\"display_name\":\"Portugal\"},{\"lat\":\"NaN\",\"lon\":\"NaN\",\"display_name\":\"Nada\"}]"));
         h.enqueue(new okhttp3.mockwebserver.MockResponse().setBody("[]"));
         h.start();
         try {
@@ -361,8 +408,19 @@ public class AppTest {
         // Evita rede no teste: finge que a verificação semanal já ocorreu.
         RuntimeEnvironment.getApplication().getSharedPreferences("base", 0).edit()
             .putLong("check", System.currentTimeMillis()).commit();
+        // Como nas versões anteriores: mapa guardado no armazenamento que outros apps podem ler.
+        android.content.Context app = RuntimeEnvironment.getApplication();
+        File old = new File(app.getExternalFilesDir(null), "osmdroid/tiles");
+        assertTrue(new File(old, "x").mkdirs());
+        app.getSharedPreferences("osmdroid", 0).edit().putString("osmdroid.basePath", old.getParent())
+            .putString("osmdroid.cachePath", old.getPath()).commit();
         MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().visible().get();
         settle();
+        org.osmdroid.config.IConfigurationProvider conf = org.osmdroid.config.Configuration.getInstance();
+        for (File f : new File[]{conf.getOsmdroidBasePath(), conf.getOsmdroidTileCache()})
+            assertTrue(f.getPath(), f.getPath().startsWith(app.getCacheDir().getPath()));
+        if (old.getPath().contains(app.getPackageName())) assertFalse(old.exists());
+        System.out.println("pasta antiga " + old + " apagada: " + !old.exists());
         View root = a.getWindow().getDecorView();
         shot(root, p + "1-brasil");
         ((TextView) a.findViewById(R.id.search)).setText("campo gr");

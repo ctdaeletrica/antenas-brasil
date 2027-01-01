@@ -21,7 +21,7 @@ import org.json.JSONObject;
 /** Mantém a base local: instala a que vem no APK e troca pela publicada todo mês no GitHub. */
 final class Updater {
     static final long WEEK = 7L * 24 * 3600 * 1000;
-    private static final int JOB = 1, MAX_BYTES = 60 << 20;
+    private static final int JOB = 1, MAX_BYTES = 60 << 20, MAX_DB = 200 << 20;
     private Updater() {}
 
     static File file(Context c) { return new File(c.getNoBackupFilesDir(), "antenas.db"); }
@@ -56,38 +56,63 @@ final class Updater {
     /** Verdadeiro se instalou uma base mais nova. */
     static synchronized boolean update(Context c, String manifestUrl) throws Exception {
         JSONObject m = new JSONObject(new String(get(manifestUrl), "UTF-8"));
-        boolean newer = m.getInt("schema") == 1 && m.getString("iso").compareTo(prefs(c).getString("iso", "")) > 0;
+        String iso = m.getString("iso");
+        boolean newer = m.getInt("schema") == 1 && plausible(iso) && iso.compareTo(prefs(c).getString("iso", "")) > 0;
         if (newer) {
             byte[] packed = get(m.getString("url"));
             StringBuilder hex = new StringBuilder();
             for (byte b : MessageDigest.getInstance("SHA-256").digest(packed)) hex.append(String.format("%02x", b));
             if (!hex.toString().equals(m.getString("sha256"))) throw new IOException("Arquivo incompleto");
-            install(c, packed, m.getString("iso"));
+            install(c, packed, iso);
         }
         prefs(c).edit().putLong("check", System.currentTimeMillis()).apply();
         return newer;
     }
 
+    /** Data no formato certo e não futura: uma data adiantada faria o app recusar todas as bases seguintes. */
+    static boolean plausible(String iso) {
+        String limit = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            .format(new java.util.Date(System.currentTimeMillis() + 2L * 24 * 3600 * 1000));
+        return iso.matches("\\d{4}-\\d{2}-\\d{2}") && iso.compareTo(limit) <= 0;
+    }
+
     private static void install(Context c, byte[] packed, String iso) throws IOException {
         File f = file(c), tmp = new File(f.getPath() + ".tmp");
-        try (InputStream in = new GZIPInputStream(new java.io.ByteArrayInputStream(packed));
-             FileOutputStream out = new FileOutputStream(tmp)) {
-            byte[] buf = new byte[1 << 16];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            out.getFD().sync();
-        }
-        // Só troca a base boa depois de conferir a nova.
-        try (SQLiteDatabase d = SQLiteDatabase.openDatabase(tmp.getPath(), null, SQLiteDatabase.OPEN_READONLY);
-             Cursor q = d.rawQuery("SELECT COUNT(*) FROM site JOIN city ON city.id=site.city_id", null)) {
-            q.moveToFirst();
-            if (q.getInt(0) < 100000) throw new IOException("Base incompleta");
-        }
+        try { unpack(packed, tmp, MAX_DB); check(tmp); }
+        catch (IOException | RuntimeException e) { tmp.delete(); throw e; }
         if (!tmp.renameTo(f)) throw new IOException("Falha ao gravar a base");
         prefs(c).edit().putString("iso", iso).commit();
     }
 
-    static byte[] get(String url) throws IOException {
+    static void unpack(byte[] packed, File tmp, long max) throws IOException {
+        try (InputStream in = new GZIPInputStream(new java.io.ByteArrayInputStream(packed));
+             FileOutputStream out = new FileOutputStream(tmp)) {
+            byte[] buf = new byte[1 << 16];
+            int n;
+            long total = 0;
+            while ((n = in.read(buf)) > 0) {
+                if ((total += n) > max) throw new IOException("Base grande demais");
+                out.write(buf, 0, n);
+            }
+            out.getFD().sync();
+        }
+    }
+
+    /** Só troca a base boa depois de conferir a nova. */
+    private static void check(File tmp) throws IOException {
+        try (SQLiteDatabase d = SQLiteDatabase.openDatabase(tmp.getPath(), null, SQLiteDatabase.OPEN_READONLY);
+             Cursor q = d.rawQuery("SELECT COUNT(*),SUM(typeof(s.op)='integer' AND s.op BETWEEN 0 AND 5 "
+                 + "AND typeof(s.lat)='real' AND typeof(s.lon)='real' AND s.tech IS NOT NULL AND s.bands IS NOT NULL "
+                 + "AND s.address IS NOT NULL AND s.station IS NOT NULL AND o.name IS NOT NULL AND c.name IS NOT NULL AND c.uf IS NOT NULL) "
+                 + "FROM site s JOIN city c ON c.id=s.city_id JOIN operator o ON o.id=s.operator_id", null)) {
+            q.moveToFirst();
+            if (q.getInt(0) < 100000 || q.getInt(0) != q.getInt(1)) throw new IOException("Base incompleta");
+        }
+    }
+
+    static byte[] get(String url) throws IOException { return get(url, MAX_BYTES); }
+
+    static byte[] get(String url, int max) throws IOException {
         HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
         h.setConnectTimeout(20000);
         h.setReadTimeout(30000);
@@ -95,17 +120,19 @@ final class Updater {
         try {
             if (h.getResponseCode() == 404) throw new java.io.FileNotFoundException(url);
             if (h.getResponseCode() != 200) throw new IOException("Servidor respondeu " + h.getResponseCode());
-            return read(h.getInputStream());
+            return read(h.getInputStream(), max);
         } finally { h.disconnect(); }
     }
 
-    private static byte[] read(InputStream in) throws IOException {
+    private static byte[] read(InputStream in) throws IOException { return read(in, MAX_BYTES); }
+
+    static byte[] read(InputStream in, int max) throws IOException {
         ByteArrayOutputStream o = new ByteArrayOutputStream();
         byte[] buf = new byte[1 << 16];
         int n;
         while ((n = in.read(buf)) > 0) {
             o.write(buf, 0, n);
-            if (o.size() > MAX_BYTES) throw new IOException("Arquivo grande demais");
+            if (o.size() > max) throw new IOException("Arquivo grande demais");
         }
         return o.toByteArray();
     }

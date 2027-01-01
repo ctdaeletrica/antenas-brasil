@@ -47,6 +47,12 @@ final class Coverage {
         return at1km;
     }
 
+    /** Zero se não for uma frequência possível. */
+    static int mhz(String n) {
+        n = n.trim();
+        return n.matches("[0-9]{3,5}") ? Integer.parseInt(n) : 0;
+    }
+
     /** Uma estimativa por geração, sempre pela faixa mais baixa, que é a que chega mais longe. */
     static List<Coverage> of(String bands, int area) {
         List<Coverage> out = new ArrayList<>();
@@ -55,8 +61,8 @@ final class Coverage {
             if (colon < 0) continue;
             int low = Integer.MAX_VALUE;
             for (String n : part.substring(colon + 1).replace("MHz", "").split(","))
-                low = Math.min(low, Integer.parseInt(n.trim()));
-            out.add(new Coverage(part.substring(0, colon).trim(), low, area));
+                if (mhz(n) > 0) low = Math.min(low, mhz(n));
+            if (low < Integer.MAX_VALUE) out.add(new Coverage(part.substring(0, colon).trim(), low, area));
         }
         return out;
     }

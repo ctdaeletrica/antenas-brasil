@@ -151,7 +151,8 @@ final class Cell {
                 if (!part.startsWith(gen + ":")) continue;
                 int f = 0;
                 for (String b : part.substring(3).replace("MHz", "").split(",")) {
-                    int v = Integer.parseInt(b.trim());
+                    int v = Coverage.mhz(b);
+                    if (v == 0) continue;
                     if (v == mhz && pass == 0 || pass == 1 && (f == 0 || v < f)) f = v;
                 }
                 if (f == 0) continue;
